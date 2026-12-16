@@ -1,5 +1,7 @@
 # video.transcribe（视频知识化 · 转写）
 
+> **外置可选插件**：本插件属于 W3 视频知识化，仅随可选分支 `feat/video-impl` 提供；主干 `main` 默认不下载、不加载。
+
 组 `video` 的能力插件（非入口），依赖 `video.fetch`。
 
 ## 负责什么
