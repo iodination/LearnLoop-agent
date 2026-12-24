@@ -11,22 +11,119 @@
 
 ---
 
-## 视频知识化插件（W3）
+## 核心插件（W1–W6）
 
-平台默认包含 **W3 视频知识化插件**（插件组 `video`：`video.fetch` / `video.transcribe` / `video.entry`，界面路由 `/video`）：
-视频链接或本地文件 → 抓取 → 本地语音转写 → 时间戳分块 → 写入知识库。
+W1–W6 均为 `main` 的核心插件，随主干 `main` 提供。各组由入口插件与能力插件组成，HTTP 接口统一位于 `/api/plugins/...` 下（成功返回 `{success, data}`，失败返回 `{success:false, error, code}`）。
 
-| 项 | 说明 |
-| --- | --- |
-| 插件组 | `video`（`video.fetch` / `video.transcribe` / `video.entry`） |
-| 任务类型 | `video_ingest`（抓取 → 转写 → 分块 → `kb_ingest_chunks`，分批断点续跑） |
-| 额外依赖（**不写入** `backend/requirements.txt`，按需安装） | `yt-dlp`、`faster-whisper`，系统 `ffmpeg` / `ffprobe`；本地 Whisper 模型目录（设置项 `video.whisper_dir` 等） |
-| 接口/表/设置 | `/api/plugins/video.entry/sources`；`plg_video_fetch_source` / `plg_video_fetch_segment`；设置组 `video`（由 `video.transcribe` 声明） |
+### W1 · 知识库（组 `kb`）
 
-- 未安装额外依赖或未配置模型目录时，W3 插件仍可加载，但对应健康项会报不可用，相关工具/任务返回可读错误，不影响平台与知识库基础功能。
-- 启用方式：`pip install yt-dlp faster-whisper`（或按插件 README 说明），并在设置页填写 `video.whisper_dir`（faster-whisper/CTranslate2 本地模型目录，含 `model.bin`）与 `video.whisper_fallback_dir`；随后在「视频知识化」页面提交链接或本地文件。
-- 详细契约与已知限制见 `backend/plugins/video_fetch/README.md`、`backend/plugins/video_transcribe/README.md`、`backend/plugins/video_entry/README.md`；本仓库工作包文档（`工作包/`）不进版本库。
-- W3 属于 `main` 的核心插件，随主干 `main` 提供，无需再单独下载。
+**功能**：知识条目与向量的存储、本地模型向量化、语义检索、检索增强问答（带引用，无覆盖时如实告知）、知识库浏览与索引重建；向 W2/W3/W4 提供公共写入（`kb_ingest_chunks`）与检索（`kb_search`）工具。
+
+- 入口插件：`kb.entry`（页面 `/kb`）；能力插件：`kb.store` / `kb.embed` / `kb.search` / `kb.qa`
+- 设置组：`kb`（由 `kb.embed` 声明，`kb.embedding_dir` 指向本地 ONNX 模型目录）
+- 接口前缀：`/api/plugins/kb.entry`
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/items` | 条目列表；支持 `source_ref`、`source_type`、`limit`、`offset` |
+| GET | `/items/<item_id>` | 条目详情 |
+| POST | `/search` | 语义检索（请求/响应同 `kb_search`） |
+| POST | `/ask` | 检索增强问答（请求/响应同 `kb_ask`） |
+| POST | `/reindex` | 重建向量索引（`force` 布尔值） |
+| GET | `/stats` | 条目数 / 向量数 / 向量维数 / 最近索引时间 |
+
+**对外工具**：`kb_ingest_chunks`（批量写入文本块）、`kb_search`（语义检索）、`kb_ask`（带引用问答）、`kb_reindex`（重建索引）、`kb_lookup_items`（按 provenance / source_ref 只读查询）。
+
+### W2 · 资料库（组 `ingest`）
+
+**功能**：上传 docx / pptx / pdf / md / txt 课件，解析为带位置的文本块，清洗分块后通过 `kb_ingest_chunks` 写入知识库；页面支持上传、列表、详情预览、重新入库与删除。PDF/PPTX 的图片页需先做文字识别。
+
+- 入口插件：`ingest.entry`（页面 `/ingest`）；能力插件：`ingest.parse` / `ingest.chunk`
+- 设置组：`ingest`（由 `ingest.parse` 声明）
+- 接口前缀：`/api/plugins/ingest`
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/upload` | 上传文件（multipart 字段 `file`）；返回 202 与 `material_id`、`file_id`、`task_id`、`state` |
+| GET | `/materials` | 资料列表（`limit` 1–100、`offset`） |
+| GET | `/materials/<id>` | 资料详情：已写入块数、告警、带原文位置的文本块、失败原因 |
+| DELETE | `/materials/<id>` | 删除本插件记录及预览（处理中返回 409；平台原始上传与已入库条目保留） |
+
+**工具**：`ingest_parse`（解析）、`ingest_chunk`（分块）；**任务类型**：`ingest_document`（parse → chunk → `kb_ingest_chunks`，分批续跑）。
+**额外依赖**（按需安装）：`python-docx`、`python-pptx`、`pdfplumber`；向量化依赖见 W1。
+
+### W3 · 视频知识化（组 `video`）
+
+**功能**：接收视频链接或本地文件 → 抓取 → 本地语音转写 → 质量校验 → 按时间戳分块 → 写入知识库；任务分批断点续跑，低置信度内容显式告警。
+
+- 入口插件：`video.entry`（页面 `/video`）；能力插件：`video.fetch` / `video.transcribe`
+- 设置组：`video`（由 `video.transcribe` 声明）
+- 接口前缀：`/api/plugins/video.entry`
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/sources` | 提交 `{url}` 或 `{file_id}`，创建来源记录与 `video_ingest` 任务，返回 202 `{source_id, task_id, state}` |
+| GET | `/sources` | 来源分页列表（`limit`、`offset`） |
+| GET | `/sources/<id>` | 来源详情（含 `segments` 与任务快照） |
+| DELETE | `/sources/<id>` | 删除本插件来源与段落记录（任务排队/执行中返回 409；不删已入库知识条目） |
+
+**工具**：`video_fetch`、`video_transcribe`（`video_chunk` 为组内工具）；**任务类型**：`video_ingest`（抓取 → 转写 → 分块 → `kb_ingest_chunks`）。
+**额外依赖**：`yt-dlp`、`faster-whisper`，系统 `ffmpeg` / `ffprobe`；本地 Whisper 模型目录（设置项 `video.whisper_dir` / `video.whisper_fallback_dir`）。未安装依赖或未配置模型目录时插件仍可加载，但对应健康项报不可用，相关工具/任务返回可读错误，不影响平台与知识库基础功能。
+**启用方式**：`pip install yt-dlp faster-whisper`，在设置页填写 `video.whisper_dir`（faster-whisper/CTranslate2 本地模型目录，含 `model.bin`）与 `video.whisper_fallback_dir`，随后在「视频知识化」页面提交链接或本地文件。详细契约见 `backend/plugins/video_fetch/README.md`、`backend/plugins/video_transcribe/README.md`、`backend/plugins/video_entry/README.md`。
+
+### W4 · 作业辅导（组 `tutor`）
+
+**功能**：解析作业要求（文本/文档/截图）→ 拆解步骤并关联知识点（`kb_search`，空命中标记未覆盖、不编造）→ L1–L4 分级指导与级别留痕 → 草稿只做问题检查、不改写 → 弱项汇总供 W5 读取。空命中时可联网搜索 / 扩充知识库（作业级两个独立开关，默认关闭）。
+
+- 入口插件：`tutor.entry`（页面 `/tutor`）；能力插件：`tutor.parse` / `tutor.plan` / `tutor.guide` / `tutor.draft`
+- 设置组：`tutor`（由 `tutor.parse` 声明）
+- 接口前缀：`/api/plugins/tutor.entry` 与 `/api/plugins/tutor.guide`
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/assignments` | 提交作业要求（成功 201） |
+| GET | `/assignments` | 作业列表（`limit` / `offset`） |
+| GET | `/assignments/<id>` | 作业详情（含作业级开关） |
+| POST | `/assignments/<id>/options` | 保存双开关 `{web_search_enabled, kb_expand_enabled}` |
+| POST | `/assignments/<id>/plan` | 拆步骤并关联知识点/联网参考（返回 `warnings`） |
+| GET | `/assignments/<id>/steps` | 读取步骤与覆盖自检 |
+| POST | `/assignments/<id>/steps/<seq>/draft` | 草稿检查（L3+），返回问题与追问，不返回改写结果 |
+| POST | `/assignments/<id>/level`（`tutor.guide`） | 切换 L1–L4 并留痕 |
+| POST | `/assignments/<id>/guide`（`tutor.guide`） | 生成对应级别的指导 |
+| GET | `/assignments/<id>/levels`（`tutor.guide`） | 读取级别留痕 |
+
+**工具**：`tutor_parse_assignment`、`tutor_plan_steps`、`tutor_guide`、`tutor_review_draft`、`tutor_expose_weakpoints`（供 W5 只读消费）；**任务类型**：`tutoring`。L1 不调用模型；L4 结果带「AI 生成，不可提交」标注且 `submittable=false`。
+
+### W5 · 复习（组 `review`）
+
+**功能**：基于知识库条目做间隔重复复习：加入复习、到期列表、记住/忘记标记与下次复习时间计算（起始间隔与每日上限可配置），并把 W4 的薄弱点汇总为复习薄弱点列表（来源可追溯）；W4 未启用时薄弱点区提示依赖未就绪，其余功能可用。
+
+- 入口插件：`review.entry`（页面 `/review`）；能力插件：`review.schedule` / `review.weakpoint`
+- 设置组：`review`（由 `review.schedule` 声明）
+- 接口前缀：`/api/plugins/review`
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/items` | 复习项/记录列表：`view=due\|all\|history`，支持 `limit`、`offset` |
+| POST | `/items` | 传入 `item_id`，将已有知识条目加入复习（重复加入保留原进度） |
+| POST | `/items/<id>/mark` | 标记记住/忘记（布尔值 `remembered`）并更新下次复习时间 |
+| GET | `/weakpoints` | 从作业辅导刷新薄弱点快照 |
+
+**工具**：`review_due`、`review_mark`、`review_add_item`、`review_list_items`、`review_list_weakpoints`。
+
+### W6 · 学习看板（组 `insight`）
+
+**功能**：只读聚合平台任务与执行轨迹，展示任务总数、成功率、平均耗时、失败原因分布、工具调用分布与最近任务；支持按时间窗口筛选，不依赖其他业务组、不保存统计数据。
+
+- 入口插件：`insight.entry`（页面 `/insight`）；能力插件：`insight.stats`
+- 设置组：`insight`（由 `insight.stats` 声明，`insight.window_days` 默认 7，范围 1–90）
+- 接口前缀：`/api/plugins/insight`
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/stats` | 学习统计；查询参数 `days`（1–90）、`limit`（1–1000，默认 200）；返回任务/失败/工具统计与 `recent_tasks` |
+
+**工具**：`insight_stats`（同样的统计口径）。
 
 ---
 
