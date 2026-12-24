@@ -7,16 +7,31 @@
 - 需要登录的清晰度不在此处处理（仅抓公开可访问内容）。
 """
 
+import contextvars
 import os
 import shutil
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
-from core.host import file_path, save_upload
+from core.host import DomainError, file_path, save_upload, validate_outbound_url
 
 # 单次内部落盘上限（下载音频通常远小于此；平台上传接口另有 storage.max_upload_mb）
-_DOWNLOAD_MAX_MB = 2048
+_DOWNLOAD_MAX_MB = 512
+
+# 当前工具调用的取消事件（由 tools.py 在进入线程时绑定；yt-dlp 进度回调里检查）。
+_CANCEL_EVENT = contextvars.ContextVar("video_fetch_cancel_event", default=None)
+
+
+@contextmanager
+def fetch_context(cancel_event=None):
+    """在执行线程内绑定取消事件，供 yt-dlp 进度回调检查任务是否已被中止。"""
+    token = _CANCEL_EVENT.set(cancel_event)
+    try:
+        yield
+    finally:
+        _CANCEL_EVENT.reset(token)
 
 
 class FetchError(Exception):
@@ -82,6 +97,26 @@ def download_url(url: str) -> dict:
             "未安装 yt-dlp，请按 video_fetch/README.md 安装后重试",
         ) from exc
 
+    # SEC-03：入口层已校验过一次，这里再兜底一次（防止绕过工具/接口直接调用）。
+    try:
+        validate_outbound_url(url)
+    except DomainError as exc:
+        raise FetchError("VIDEO_FETCH_BAD_INPUT", exc.message) from exc
+
+    cancel_event = _CANCEL_EVENT.get()
+    limit_bytes = _DOWNLOAD_MAX_MB * 1024 * 1024
+
+    def _progress(status):
+        """yt-dlp 进度回调：超过体积上限或被中止时立刻中断下载。"""
+        if cancel_event is not None and cancel_event.is_set():
+            raise FetchError("VIDEO_FETCH_FAILED", "任务已取消，已停止下载")
+        downloaded = int(status.get("downloaded_bytes") or 0)
+        expected = int(status.get("total_bytes") or status.get("total_bytes_estimate") or 0)
+        if downloaded > limit_bytes or expected > limit_bytes:
+            raise FetchError(
+                "VIDEO_FETCH_FAILED", f"下载内容超过上限 {_DOWNLOAD_MAX_MB} MB，已停止下载"
+            )
+
     tmpdir = tempfile.mkdtemp(prefix="video_fetch_")
     options = {
         "paths": {"home": tmpdir},
@@ -94,6 +129,8 @@ def download_url(url: str) -> dict:
         "retries": 3,
         "fragment_retries": 3,
         "concurrent_fragment_downloads": 4,
+        "socket_timeout": 20,
+        "progress_hooks": [_progress],
         # ba/b：优先纯音频流；没有纯音频流时退回带音轨的整段
         "format": "ba/b",
     }

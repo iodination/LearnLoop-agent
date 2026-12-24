@@ -5,7 +5,7 @@
 所有工具不抛异常穿透，统一返回 ToolResult。
 """
 
-from core.host import Tool, ToolResult, ToolSpec, get_setting
+from core.host import DomainError, Tool, ToolResult, ToolSpec, get_setting, validate_outbound_url
 
 from .service import fetcher, repo
 from .service.fetcher import FetchError
@@ -65,6 +65,12 @@ class VideoFetchTool(Tool):
             )
         if url and not url.startswith(("http://", "https://")):
             return ToolResult.failure("VIDEO_FETCH_BAD_INPUT", "url 必须以 http:// 或 https:// 开头")
+        if url:
+            # SEC-03：拒绝本机/内网/保留地址与异常 URL（任务入口、HTTP 入口和工具入口共用）。
+            try:
+                validate_outbound_url(url)
+            except DomainError as exc:
+                return ToolResult.failure("VIDEO_FETCH_BAD_INPUT", exc.message)
 
         task_id = str(getattr(ctx, "task_id", "") or "") if ctx is not None else ""
         params = getattr(ctx, "params", None) if ctx is not None else None
@@ -109,9 +115,13 @@ class VideoFetchTool(Tool):
             source_id, state="fetching", error_code="", warnings=[], local_path=""
         )
 
+        cancel_event = getattr(ctx, "cancel_event", None)
         try:
             if url:
-                downloaded = fetcher.download_url(url)
+                if cancel_event is not None and cancel_event.is_set():
+                    raise FetchError("VIDEO_FETCH_FAILED", "任务已取消")
+                with fetcher.fetch_context(cancel_event):
+                    downloaded = fetcher.download_url(url)
                 persisted = fetcher.persist_download(downloaded)
                 local_path = persisted["local_path"]
                 title = persisted["title"]
@@ -169,11 +179,14 @@ class VideoFetchTool(Tool):
                 summary=f"抓取完成：{title}（{float(duration or 0.0):.1f} 秒）",
             )
         except FetchError as exc:
-            repo.update_source(source_id, state="failed", error_code=exc.code, warnings=[exc.detail])
+            # 中止导致的失败不写 failed：保留来源进度，续跑时可以从抓取阶段重新开始。
+            if cancel_event is None or not cancel_event.is_set():
+                repo.update_source(source_id, state="failed", error_code=exc.code, warnings=[exc.detail])
             return ToolResult.failure(exc.code, exc.detail)
         except Exception as exc:  # noqa: BLE001
             detail = f"{type(exc).__name__}: {exc}"
-            repo.update_source(source_id, state="failed", error_code="VIDEO_FETCH_FAILED", warnings=[detail])
+            if cancel_event is None or not cancel_event.is_set():
+                repo.update_source(source_id, state="failed", error_code="VIDEO_FETCH_FAILED", warnings=[detail])
             return ToolResult.failure("VIDEO_FETCH_FAILED", detail)
 
 
@@ -198,6 +211,11 @@ class CreateSourceTool(Tool):
         file_id = str(kwargs.get("file_id") or "").strip()
         if bool(url) == bool(file_id):
             return ToolResult.failure("VIDEO_FETCH_BAD_INPUT", "url 与 file_id 必须二选一")
+        if url:
+            try:
+                validate_outbound_url(url)
+            except DomainError as exc:
+                return ToolResult.failure("VIDEO_FETCH_BAD_INPUT", exc.message)
         try:
             data = repo.create_source(url=url or None, file_id=file_id or None,
                                       task_id=str(kwargs.get("task_id") or ""))

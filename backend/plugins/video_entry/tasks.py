@@ -12,7 +12,9 @@
 
 import re
 
-from core.host import TaskType, final_decision, resolve_tool, tool_decision
+from core.host import (
+    DomainError, TaskType, final_decision, resolve_tool, tool_decision, validate_outbound_url,
+)
 
 INGEST_BATCH = 30
 _CODE_RE = re.compile(r"^[A-Z][A-Z0-9_]+$")
@@ -93,6 +95,12 @@ class VideoIngestDecider:
             raise RuntimeError(
                 "VIDEO_ENTRY_BAD_PARAMS: 任务参数需提供 source_id，或 url/file_id 二选一"
             )
+        if url:
+            # SEC-03：任务入口（/api/tasks 的 params.url）与 HTTP 入口使用同一校验。
+            try:
+                validate_outbound_url(url)
+            except DomainError as exc:
+                raise RuntimeError(f"VIDEO_ENTRY_BAD_PARAMS: {exc.message}") from exc
         return self._must_tool(
             "video_fetch_create_source",
             url=url or None,

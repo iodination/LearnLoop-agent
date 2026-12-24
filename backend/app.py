@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from flask import Flask, jsonify  # noqa: E402
 
-from api import register_blueprints  # noqa: E402
+from api import register_blueprints, security  # noqa: E402
 from config import constants  # noqa: E402
 from config.settings import load_settings  # noqa: E402
 from core import loader  # noqa: E402
@@ -121,6 +121,8 @@ def create_app(plugins_root: str | None = None, *, start_runner: bool = True) ->
     blueprint_problems = register_blueprints(app)
     if blueprint_problems:
         app.logger.warning("有 %d 个插件蓝图注册失败", len(blueprint_problems))
+    # SEC-01：本机访问保护（Host 校验 + 会话 Cookie + CSRF 自定义头）。
+    security.install(app)
 
     # ---- 7) 工具清单登记 + 执行器 ----
     _sync_tool_catalog(app)

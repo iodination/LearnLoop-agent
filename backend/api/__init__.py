@@ -5,7 +5,7 @@
 不需要改本文件（NFR-M1 的第二条判据）。
 """
 
-from api import events, files, platform, settings_api, system, task
+from api import events, files, platform, security, settings_api, system, task
 from core.registry import blueprints as bp_reg
 
 # 平台自用蓝图。插件蓝图名不得与它们相同（预检阶段已拦）。
@@ -16,6 +16,7 @@ PLATFORM_BLUEPRINTS = (
     events.bp,
     platform.bp,
     files.bp,
+    security.bp,
 )
 
 PLATFORM_BLUEPRINT_NAMES = tuple(bp.name for bp in PLATFORM_BLUEPRINTS)

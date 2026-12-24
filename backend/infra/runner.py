@@ -25,6 +25,9 @@ class TaskRunner:
         self._thread: threading.Thread | None = None
         self._app = None
         self._current: str | None = None
+        self._cancel_event: threading.Event | None = None
+        self._orphan_lock = threading.Lock()
+        self._orphans: dict[str, int] = {}
 
     # -- 生命周期 ---------------------------------------------------------
     def start(self, app) -> None:
@@ -47,6 +50,42 @@ class TaskRunner:
     def queue_size(self) -> int:
         return self._queue.qsize()
 
+    def request_cancel(self, task_id: str) -> bool:
+        """请求中止当前任务的执行（协作式取消信号；状态迁移由 API 先完成）。"""
+        if self._current != task_id:
+            return False
+        event = self._cancel_event
+        if event is None:
+            return False
+        event.set()
+        return True
+
+    def has_orphans(self, task_id: str) -> bool:
+        """是否有超时后仍存活、尚未退出的工具线程（INT-03）。"""
+        with self._orphan_lock:
+            return self._orphans.get(task_id, 0) > 0
+
+    def is_task_busy(self, task_id: str) -> bool:
+        """任务是否仍有执行者/残留线程未收尾；未收尾前禁止重新入队执行。"""
+        return self._current == task_id or self.has_orphans(task_id)
+
+    def register_orphan(self, task_id: str, future) -> None:
+        """登记一个超时却无法强制终止的工具线程，线程真正结束后自动释放。"""
+        if not task_id:
+            return
+        with self._orphan_lock:
+            self._orphans[task_id] = self._orphans.get(task_id, 0) + 1
+
+        def _release(_future):
+            with self._orphan_lock:
+                left = self._orphans.get(task_id, 0) - 1
+                if left <= 0:
+                    self._orphans.pop(task_id, None)
+                else:
+                    self._orphans[task_id] = left
+
+        future.add_done_callback(_release)
+
     # -- 执行循环 ---------------------------------------------------------
     def _loop(self) -> None:
         while True:
@@ -63,6 +102,8 @@ class TaskRunner:
 
     def _run_one(self, task_id: str) -> None:
         self._current = task_id
+        cancel_event = threading.Event()
+        self._cancel_event = cancel_event
         try:
             ok, msg = state_mod.transition(
                 task_id, constants.TASK_RUNNING, expect=constants.TASK_QUEUED
@@ -77,7 +118,7 @@ class TaskRunner:
             # 延迟导入：避免 app 启动时把编排层整棵依赖树拉进来
             from agent.loop import run_task
 
-            run_task(task_id)
+            run_task(task_id, cancel_event=cancel_event)
 
         except Exception as exc:  # noqa: BLE001
             log.exception("execute error")
@@ -87,6 +128,7 @@ class TaskRunner:
                 "error": str(exc),
             })
         finally:
+            self._cancel_event = None
             self._current = None
 
 

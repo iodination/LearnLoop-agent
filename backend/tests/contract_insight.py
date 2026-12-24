@@ -93,6 +93,7 @@ def test_dashboard_without_business_plugins(tmp_path, monkeypatch):
     reset_all()
     try:
         app = create_app(start_runner=False)
+        app.config.update(TESTING=True)   # 与 conftest 的 app 夹具一致：测试客户端免本机会话校验
         assert app.test_client().get(ROOT).json["data"]["tasks"]["total"] == 0
     finally:
         reset_all()

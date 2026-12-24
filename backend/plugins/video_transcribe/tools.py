@@ -83,6 +83,14 @@ class VideoTranscribeTool(Tool):
         source_id = str(kwargs.get("source_id") or "").strip()
         if not source_id:
             return ToolResult.failure("VIDEO_TRANSCRIBE_BAD_INPUT", "source_id 不得为空")
+        cancel_event = getattr(ctx, "cancel_event", None)
+
+        def _cancelled() -> bool:
+            return cancel_event is not None and cancel_event.is_set()
+
+        if _cancelled():
+            # 中止不把来源标 failed：保留游标，续跑时可以继续转写。
+            return ToolResult.failure("VIDEO_TRANSCRIBE_FAILED", "任务已取消")
 
         got = _call("video_fetch_get_source", source_id=source_id)
         if not got.ok:
@@ -140,6 +148,8 @@ class VideoTranscribeTool(Tool):
             window = 60.0 if cfg["device"] == "cpu" else 300.0
             window = max(5.0, min(window, remaining))
 
+        if _cancelled():
+            return ToolResult.failure("VIDEO_TRANSCRIBE_FAILED", "任务已取消")
         started = time.monotonic()
         tmpdir = tempfile.mkdtemp(prefix="video_tx_")
         wav_path = str(Path(tmpdir) / "window.wav")
@@ -173,6 +183,9 @@ class VideoTranscribeTool(Tool):
                 return ToolResult.failure("VIDEO_TRANSCRIBE_FAILED", detail)
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
+
+        if _cancelled():
+            return ToolResult.failure("VIDEO_TRANSCRIBE_FAILED", "任务已取消")
 
         if meta.get("ended_early"):
             processed_end = cursor + max(0.0, float(meta.get("last_end") or 0.0))

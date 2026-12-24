@@ -1,7 +1,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
-import { describeError, get, post, request } from '../../../api/request'
+import { clientFetch, describeError, get, post, request } from '../../../api/request'
 import { createTaskStream } from '../../../api/sse'
 import { health } from '../../../api/system'
 import { getTask, listTurns } from '../../../api/tasks'
@@ -237,7 +237,7 @@ async function uploadSelectedFile() {
   const file = selectedFile.value
   const form = new FormData()
   form.append('file', file)
-  const response = await fetch('/api/files', { method: 'POST', body: form })
+  const response = await clientFetch('/api/files', { method: 'POST', body: form })
   let payload = null
   try {
     payload = await response.json()

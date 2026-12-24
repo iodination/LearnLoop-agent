@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 
-import { describeError, get, post } from '../../../api/request'
+import { clientFetch, describeError, get, post } from '../../../api/request'
 import { getSettings } from '../../../api/settings'
 import { useRoute } from 'vue-router'
 
@@ -73,7 +73,7 @@ async function uploadSelectedFile() {
   if (!file) throw new Error('请选择要上传的文件')
   const form = new FormData()
   form.append('file', file)
-  const response = await fetch('/api/files', { method: 'POST', body: form })
+  const response = await clientFetch('/api/files', { method: 'POST', body: form })
   let payload = null
   try {
     payload = await response.json()

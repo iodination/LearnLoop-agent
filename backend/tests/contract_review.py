@@ -107,6 +107,7 @@ def test_review_loads_without_w4(tmp_path, monkeypatch):
     reset_all()
     try:
         app = create_app(start_runner=False)
+        app.config.update(TESTING=True)   # 与 conftest 的 app 夹具一致：测试客户端免本机会话校验
         client = app.test_client()
         assert client.get(ROOT + "/items").status_code == 200
         assert client.get(ROOT + "/weakpoints").json["data"] == {

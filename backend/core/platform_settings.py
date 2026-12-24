@@ -11,6 +11,7 @@
 """
 
 from core.contracts.plugin_settings import SettingsContribution, SettingsGroup
+from core import net_guard
 from core.registry import settings as settings_reg
 
 
@@ -38,6 +39,21 @@ def _on_change(changed: dict) -> list[str]:
     return notes
 
 
+def _validate_model(_patch: dict, merged: dict) -> list[dict]:
+    """SEC-02：模型服务地址会承载 API Key，拒绝 http 与不在白名单的主机。"""
+    problem = net_guard.provider_base_url_problem(str(merged.get("model.llm_base_url") or ""))
+    return [{"key": "model.llm_base_url", "message": problem}] if problem else []
+
+
+def _validate_search(_patch: dict, merged: dict) -> list[dict]:
+    """SEC-02：搜索服务复用同一 API Key，同样只允许白名单内的 https 主机。"""
+    raw = str(merged.get("search.base_url") or "").strip()
+    if not raw:
+        return []
+    problem = net_guard.provider_base_url_problem(raw)
+    return [{"key": "search.base_url", "message": problem}] if problem else []
+
+
 MODEL_SETTINGS = SettingsContribution(
     group=SettingsGroup(
         key="model",
@@ -59,6 +75,7 @@ MODEL_SETTINGS = SettingsContribution(
         "model.llm_model": "deepseek-chat",
         "model.multimodal_model": "",
     },
+    validate=_validate_model,
     on_change=_on_change,
 )
 
@@ -169,6 +186,7 @@ SEARCH_SETTINGS = SettingsContribution(
         "search.max_results": 8,
         "search.timeout_ms": 15000,
     },
+    validate=_validate_search,
     check=_check_search,
     on_change=_on_change,
 )

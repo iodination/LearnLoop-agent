@@ -88,6 +88,15 @@ def _invoke_tool(tool, ctx, args: dict) -> ToolResult:
                 error_code="TIMEOUT",
                 error=f"执行超时（>{tool.spec.timeout_ms}ms）",
             )
+            # INT-03：Python 线程无法被强制杀死。超时的工作线程仍可能继续产生副作用，
+            # 这里把它登记为“残留线程”，线程真正结束前禁止该任务重新入队执行（resume）。
+            if not future.done():
+                try:
+                    from infra.runner import runner
+
+                    runner.register_orphan(getattr(ctx, "task_id", ""), future)
+                except Exception:  # noqa: BLE001
+                    log.exception("登记超时工具线程失败")
         except TypeError as exc:
             # 参数不匹配属于调用错误，重试没有意义，直接返回
             return ToolResult(ok=False, error_code="BAD_ARGS", error=f"参数不匹配：{exc}")
@@ -146,7 +155,10 @@ def _finish(task_id: str, final_state: str, *, error_code: str | None = None,
     bus.publish(task_id, "done", payload)
 
 
-def run_task(task_id: str, *, decider=None, registry=None, budget: Budget | None = None) -> dict:
+def run_task(
+    task_id: str, *, decider=None, registry=None, budget: Budget | None = None,
+    cancel_event=None,
+) -> dict:
     """执行一个任务。调用方需已把任务置为 RUNNING 并提供 app context。
 
     decider / registry / budget 均可注入——测试可以塞入预设序列、假工具与极小预算，
@@ -157,7 +169,7 @@ def run_task(task_id: str, *, decider=None, registry=None, budget: Budget | None
         return {"ok": False, "error": "task not found"}
 
     params = json.loads(task.params) if task.params else {}
-    ctx = TaskContext(task_id=task.id, task_type=task.type, params=params)
+    ctx = TaskContext(task_id=task.id, task_type=task.type, params=params, cancel_event=cancel_event)
 
     registry = registry or tool_reg.registry()
     task_type = task_reg.registry().get(task.type)
@@ -189,7 +201,10 @@ def run_task(task_id: str, *, decider=None, registry=None, budget: Budget | None
 
     while True:
         # 1) 用户中止优先于一切
-        if state_mod.get_state(task_id) == constants.TASK_ABORTED:
+        if (
+            state_mod.get_state(task_id) == constants.TASK_ABORTED
+            or (cancel_event is not None and cancel_event.is_set())
+        ):
             bus.publish(task_id, "done", {"state": constants.TASK_ABORTED})
             return {"ok": True, "state": constants.TASK_ABORTED}
 
@@ -214,6 +229,11 @@ def run_task(task_id: str, *, decider=None, registry=None, budget: Budget | None
 
         ctx.token_used += decision.tokens
         budget.add_tokens(decision.tokens)
+
+        # 中止信号可能在决策期间到达：不要再用这个决策去调用工具或写结果。
+        if cancel_event is not None and cancel_event.is_set():
+            bus.publish(task_id, "done", {"state": constants.TASK_ABORTED})
+            return {"ok": True, "state": constants.TASK_ABORTED}
 
         # 4) 终止类决策
         if decision.kind == KIND_FINAL:
@@ -276,6 +296,11 @@ def run_task(task_id: str, *, decider=None, registry=None, budget: Budget | None
             "progress": budget.snapshot(),
         })
         # 失败不 break：结果已回灌 ctx，下一回合由决策源决定如何处置
+
+        # 工具执行期间收到中止信号：保存轨迹后立即退出，不再进入下一回合。
+        if cancel_event is not None and cancel_event.is_set():
+            bus.publish(task_id, "done", {"state": constants.TASK_ABORTED})
+            return {"ok": True, "state": constants.TASK_ABORTED}
 
 
 __all__ = ["run_task"]

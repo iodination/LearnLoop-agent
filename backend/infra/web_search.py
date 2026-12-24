@@ -31,6 +31,7 @@ import requests
 from config import secrets
 from config.settings import load_settings
 from core.errors import DomainError
+from core import net_guard
 
 log = logging.getLogger(__name__)
 
@@ -84,6 +85,8 @@ def web_search_available() -> bool:
     if cfg["provider"] not in _ALLOWED_PROVIDERS or cfg["provider"] == "off":
         return False
     if not cfg["base_url"]:
+        return False
+    if net_guard.provider_base_url_problem(cfg["base_url"]):
         return False
     return bool(secrets.llm_api_key())
 
@@ -184,6 +187,10 @@ def web_search(query: str, top_k: int | None = None) -> dict:
             "WEB_SEARCH_UNAVAILABLE",
             "未配置服务地址：设置 model.llm_base_url 或 search.base_url",
         )
+    # SEC-02：搜索地址同样会携带 MKAP_LLM_API_KEY，只允许白名单内的 https 主机。
+    problem = net_guard.provider_base_url_problem(cfg["base_url"])
+    if problem:
+        raise DomainError("WEB_SEARCH_UNAVAILABLE", f"搜索服务地址不被允许：{problem}")
 
     try:
         requested = int(top_k) if top_k is not None else cfg["max_results"]

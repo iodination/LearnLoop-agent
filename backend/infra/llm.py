@@ -13,6 +13,7 @@ import logging
 
 from config import secrets
 from config.settings import load_settings
+from core import net_guard
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +44,10 @@ class LLMGateway:
                 "模型服务未配置：请在 backend/.env 中设置 MKAP_LLM_API_KEY，"
                 "并在 data/settings.json 中确认 llm_base_url 与 llm_model"
             )
+        # SEC-02：每次真正发请求前再校验一次（防止绕过设置接口直接改 settings.json）。
+        problem = net_guard.provider_base_url_problem(self.base_url)
+        if problem:
+            raise LLMNotConfigured(f"模型服务地址不被允许：{problem}")
         if self._client is None:
             from openai import OpenAI
 

@@ -9,7 +9,9 @@
 
 from flask import Blueprint, jsonify, request
 
-from core.host import create_task, file_path, get_task, resolve_tool
+from core.host import (
+    DomainError, create_task, file_path, get_task, resolve_tool, validate_outbound_url,
+)
 
 bp = Blueprint("video_entry_api", __name__, url_prefix="/api/plugins/video.entry")
 
@@ -102,6 +104,11 @@ def create_source():
         return _fail("VIDEO_ENTRY_BAD_PARAMS", "url 与 file_id 必须二选一（不能同时为空或同时提供）")
     if url and not url.startswith(("http://", "https://")):
         return _fail("VIDEO_ENTRY_BAD_PARAMS", "url 必须以 http:// 或 https:// 开头")
+    if url:
+        try:
+            validate_outbound_url(url)
+        except DomainError as exc:
+            return _fail("VIDEO_ENTRY_BAD_PARAMS", exc.message)
     if file_id and file_path(file_id) is None:
         return _fail("VIDEO_ENTRY_BAD_PARAMS", f"file_id {file_id} 不存在或对应文件已失效")
 

@@ -14,6 +14,7 @@ from flask import Blueprint, request
 from api._common import fail, ok
 from config import constants
 from core.registry import tasks as task_reg
+from core.schema_check import validate_json_schema
 from infra import state as state_mod
 from infra.bus import bus
 from infra.models import AgentTurn, Task, db
@@ -61,8 +62,10 @@ def create_task():
     """创建任务后立即返回标识，不等执行完成。"""
     data = request.get_json(silent=True) or {}
     ttype = (data.get("type") or "").strip()
-    available = task_reg.registry().codes()
-    if ttype not in available:
+    registry = task_reg.registry()
+    task_type = registry.get(ttype)
+    if task_type is None:
+        available = registry.codes()
         return fail(
             f"不支持的任务类型：{ttype or '(空)'}；已注册类型 {', '.join(available) or '(无，请先启用插件)'}",
             "BAD_TYPE",
@@ -71,6 +74,14 @@ def create_task():
     params = data.get("params") or {}
     if not isinstance(params, dict):
         return fail("params 必须是对象", "BAD_PARAMS")
+    # INT-01：在创建任务前执行插件声明的 params_schema，而不是等到运行期才报错。
+    problems = validate_json_schema(params, task_type.params_schema or {})
+    if problems:
+        return fail(
+            "任务参数不符合参数定义：" + "；".join(problems[:6]),
+            "BAD_PARAMS",
+            details=problems,
+        )
 
     task = Task(
         id=new_id(),
@@ -167,6 +178,8 @@ def abort_task(task_id: str):
     if not succeeded:
         return fail(msg, "BAD_STATE", 409)
 
+    # INT-03：给正在运行的工具发协作式取消信号（下载/转写等长任务会尽快退出）。
+    runner.request_cancel(task_id)
     bus.publish(task_id, "done", {"state": constants.TASK_ABORTED})
     db.session.refresh(task)
     return ok(_task_dict(task))
@@ -181,6 +194,10 @@ def resume_task(task_id: str):
 
     resumable = {constants.TASK_PARTIAL, constants.TASK_FAILED, constants.TASK_ABORTED}
     if task.state in resumable:
+        # INT-03：旧执行者（或超时后仍存活的工具线程）没有收尾前，重新入队会导致同一任务
+        # 被两个执行流同时处理/重复产生副作用；必须等它真正退出后再允许续跑。
+        if runner.is_task_busy(task_id):
+            return fail("任务仍有执行线程未结束，请稍候再续跑", "BAD_STATE", 409)
         succeeded, msg = state_mod.transition(
             task_id, constants.TASK_QUEUED, expect=resumable
         )

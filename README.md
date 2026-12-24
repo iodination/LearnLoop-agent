@@ -127,6 +127,18 @@ W1–W6 均为 `main` 的核心插件，随主干 `main` 提供。各组由入�
 
 ---
 
+## 本机访问保护与出站限制
+
+平台默认面向本机单用户运行（`server.host=127.0.0.1`），并启用以下保护：
+
+- **本机会话**：除 `GET /api/health` 与 `POST /api/auth/session` 外，`/api/*` 需要先建立会话（`HttpOnly` + `SameSite=Strict` 的进程级随机 Cookie，后端重启后失效；前端 `request.js` 已自动建立并处理 401 重试）。非浏览器客户端需先 `POST /api/auth/session` 保存 Cookie；非安全方法还必须带请求头 `X-MKAP-Client: web`，且 `Origin`（若有）须为同源、本机 Vite 开发地址（`http://127.0.0.1:5173` / `http://localhost:5173` / `http://[::1]:5173`）或 `MKAP_ALLOWED_ORIGINS` 中列出的来源。pytest 的 `TESTING=True` 夹具跳过本会话/CSRF 校验。
+- **Host 白名单**：只接受回环主机名、`server.host`（非通配）以及 `MKAP_ALLOWED_HOSTS`（逗号分隔的主机名），用于阻止 DNS rebinding。
+- **模型/搜索地址白名单**：`model.llm_base_url` 与 `search.base_url` 只允许 `https://` 白名单主机（默认仅 `api.deepseek.com`）；使用其他兼容服务时设置 `MKAP_LLM_ALLOWED_HOSTS` 追加主机名；内网/回环端点还需显式设置 `MKAP_ALLOW_PRIVATE_ENDPOINTS=1`。在校验与实际发请求前都会检查，避免把 `MKAP_LLM_API_KEY` 发往任意地址。
+- **任务参数校验**：创建任务时（`/api/tasks` 与 `Host.create_task`）按任务声明的 `params_schema` 校验，参数不合法直接返回 400 `BAD_PARAMS`。
+- **视频下载**：`video_fetch` 只接受公网 `http(s)` 链接，拒绝本机/内网/保留地址与带凭据的 URL（`MKAP_ALLOW_PRIVATE_ENDPOINTS=1` 可显式放开内网限制）；单次下载上限 512 MB，`socket_timeout=20s`；中止信号会在下载进度回调/转写检查点生效。
+
+---
+
 ## 环境构建与启动
 
 ### 后端

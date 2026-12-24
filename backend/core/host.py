@@ -55,6 +55,8 @@ __all__ = [
     "llm_chat", "llm_available",
     # 联网搜索
     "web_search", "web_search_available",
+    # 出站地址校验（SSRF 防护）
+    "validate_outbound_url",
     # 注册表只读查询（写只能通过 manifest 声明）
     "resolve_tool", "list_tools",
     # 编排（决策脚本）
@@ -209,6 +211,18 @@ def web_search_available() -> bool:
     return _impl()
 
 
+def validate_outbound_url(url: str) -> None:
+    """校验用户提交的外部链接（只允许公网 http/https；拒绝本机/内网/保留地址）。
+
+    供下载类插件（如 video.fetch）在发起请求前调用；不合规抛 DomainError(BAD_PARAMS)。
+    """
+    from core.net_guard import outbound_url_problem
+
+    problem = outbound_url_problem(str(url or ""))
+    if problem:
+        raise DomainError("BAD_PARAMS", problem)
+
+
 def llm_chat(messages: list, tools: list | None = None, **kwargs):
     """走平台模型网关的一次对话调用。失败抛 DomainError(PROVIDER_UNREACHABLE)。
 
@@ -328,12 +342,21 @@ def create_task(task_type: str, params: dict | None = None) -> str:
 
     from config import constants
     from core.registry import tasks as task_reg
+    from core.schema_check import validate_json_schema
     from infra.bus import bus
     from infra.models import Task
     from infra.runner import runner
 
-    if task_reg.registry().get(task_type) is None:
+    task_type_def = task_reg.registry().get(task_type)
+    if task_type_def is None:
         raise DomainError("NO_TASK_TYPE", f"任务类型未注册：{task_type}")
+    if params is not None and not isinstance(params, dict):
+        raise DomainError("BAD_PARAMS", "任务参数必须是对象")
+    problems = validate_json_schema(params or {}, task_type_def.params_schema or {})
+    if problems:
+        raise DomainError(
+            "BAD_PARAMS", "任务参数不符合参数定义：" + "；".join(problems[:6])
+        )
 
     task = Task(
         id=new_id(),

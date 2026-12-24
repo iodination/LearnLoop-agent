@@ -25,6 +25,11 @@ class TaskContext:
     observations: list[Observation] = field(default_factory=list)
     turn_no: int = 0
     token_used: int = 0
+    # INT-03：当前运行的中止信号（由执行器注入；HTTP 直调工具时可为 None）。
+    cancel_event: Any = None
+
+    def cancelled(self) -> bool:
+        return bool(self.cancel_event is not None and self.cancel_event.is_set())
 
     def add_observation(self, tool: str, ok: bool, brief: str) -> None:
         self.observations.append(

@@ -492,17 +492,27 @@ def load_all(*, root: Path | None = None) -> LoadReport:
             record.state = STATE_OVERRIDDEN
             record.reason = f"被插件 {replaced[record.id]} 替换"
 
-    # ---- 3) 依赖检查 ----
-    candidates = [r for r in report.plugins if r.state == "pending"]
-    alive = {r.id for r in candidates}
+    # ---- 3) 依赖检查（INT-02：失败要沿依赖链传递到不动点） ----
+    candidates = [r for r in report.plugins if r.state == STATE_PENDING]
+    ready = {r.id for r in candidates}
 
-    for record in candidates:
-        missing = [d for d in record.manifest.requires if d not in alive]
-        if missing:
-            record.state = STATE_FAILED
-            record.reason = f"依赖未启用或不存在：{', '.join(missing)}"
+    def _propagate_dependency_failures() -> None:
+        """反复标记依赖不在 ready 中的插件，直到没有新的失败（传递闭包）。"""
+        changed = True
+        while changed:
+            changed = False
+            for record in candidates:
+                if record.state != STATE_PENDING or record.id not in ready:
+                    continue
+                missing = [d for d in record.manifest.requires if d not in ready]
+                if missing:
+                    record.state = STATE_FAILED
+                    record.reason = f"依赖未启用或不存在：{', '.join(missing)}"
+                    ready.discard(record.id)
+                    changed = True
 
-    candidates = [r for r in candidates if r.state == "pending"]
+    _propagate_dependency_failures()
+    candidates = [r for r in candidates if r.state == STATE_PENDING]
 
     # ---- 4) 拓扑排序 + 环检测 ----
     ordered, cycles = _toposort(candidates)
@@ -512,6 +522,10 @@ def load_all(*, root: Path | None = None) -> LoadReport:
             if record.id in broken:
                 record.state = STATE_FAILED
                 record.reason = f"依赖存在环：{cycles[0]}"
+                ready.discard(record.id)
+        # 环内插件失败后，依赖它们的上层插件同样必须失败（不能半启用）。
+        _propagate_dependency_failures()
+        candidates = [r for r in candidates if r.state == STATE_PENDING]
 
     # ---- 5) 插件组校验（入口唯一性与依赖链归属）----
     group_problems = _validate_groups(candidates)
@@ -521,18 +535,26 @@ def load_all(*, root: Path | None = None) -> LoadReport:
 
     # ---- 6) 预检（零副作用） ----
     for record in ordered:
-        if record.state != "pending":
+        if record.state != STATE_PENDING:
+            continue
+        if any(dep not in ready for dep in record.manifest.requires):
+            record.state = STATE_FAILED
+            record.reason = "依赖插件加载失败"
+            ready.discard(record.id)
+            _propagate_dependency_failures()
             continue
         try:
             _stage(record, pkg_name)
         except Exception as exc:  # noqa: BLE001
             record.state = STATE_FAILED
             record.reason = f"预检未通过：{type(exc).__name__}: {exc}"
+            ready.discard(record.id)
+            _propagate_dependency_failures()
             log.warning("插件 %s 预检未通过：%s", record.id, record.reason)
 
     # ---- 6) 提交 ----
     for record in ordered:
-        if record.state != "pending":
+        if record.state != STATE_PENDING:
             continue
         try:
             _commit(record)
@@ -540,6 +562,8 @@ def load_all(*, root: Path | None = None) -> LoadReport:
             # 提交阶段理论不会再失败（冲突已在预检排除）；真失败说明注册表自身有问题
             record.state = STATE_FAILED
             record.reason = f"注册失败：{type(exc).__name__}: {exc}"
+            ready.discard(record.id)
+            _propagate_dependency_failures()
             log.exception("插件 %s 注册失败", record.id)
             continue
         record.state = STATE_ENABLED

@@ -1,4 +1,4 @@
-import { ApiError, get, request } from '../../api/request'
+import { ApiError, clientFetch, get, request } from '../../api/request'
 
 const root = '/plugins/ingest'
 export const listMaterials = (limit, offset) => get(root + '/materials', { query: { limit, offset } })
@@ -9,7 +9,7 @@ export const deleteMaterial = id => request(root + '/materials/' + encodeURIComp
 export async function uploadMaterial(file) {
   const body = new FormData()
   body.append('file', file)
-  const response = await fetch('/api' + root + '/upload', { method: 'POST', body })
+  const response = await clientFetch('/api' + root + '/upload', { method: 'POST', body })
   const payload = await response.json().catch(() => null)
   if (!response.ok || !payload?.success) {
     throw new ApiError(payload?.error || `上传失败（HTTP ${response.status}），请刷新列表后重试`, {
