@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import { describeError, get, post } from '../../../api/request'
 import { getSettings } from '../../../api/settings'
+import { useRoute } from 'vue-router'
 
 /**
  * 作业辅导页面（组 tutor 的入口 tutor.entry）。
@@ -11,6 +12,7 @@ import { getSettings } from '../../../api/settings'
  *  - 级别/指导/留痕接口：/api/plugins/tutor.guide
  * 前端不硬编码级别语义：allowed / forbidden / submittable 均由后端返回。
  */
+const route = useRoute()
 const ENTRY_API = '/plugins/tutor.entry'
 const GUIDE_API = '/plugins/tutor.guide'
 const LEVEL_CHOICES = ['L1', 'L2', 'L3', 'L4']
@@ -402,6 +404,14 @@ function refreshAll() {
     selectAssignment(currentId.value)
   }
 }
+
+watch(() => [route.query.assignment, route.query.step], async ([assignment, step]) => {
+  if (typeof assignment !== 'string' || !/^[a-z0-9]+$/i.test(assignment)) return
+  await selectAssignment(assignment)
+  if (currentId.value !== assignment || !steps.value.some(item => String(item.seq) === step)) return
+  expanded.value = { ...expanded.value, [step]: true }
+  draftStepSeq.value = Number(step)
+}, { immediate: true })
 
 onMounted(() => {
   loadSettings()
