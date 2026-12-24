@@ -67,7 +67,7 @@ def validate(contribution: SettingsContribution, *, plugin_id: str,
     group = contribution.group
     key = getattr(group, "key", "")
     if not re.match(constants.SETTINGS_GROUP_PATTERN, key or ""):
-        problems.append("group.key 必须是小写标识符（如 demo）")
+            problems.append("group.key 必须是小写标识符（如 kb）")
     elif key in RESERVED_GROUPS and not allow_reserved:
         problems.append(f"group.key 不得占用保留组 {RESERVED_GROUPS}")
     elif key in _GROUPS:
@@ -129,7 +129,7 @@ def groups() -> list[dict]:
 
 
 def field_rules() -> dict[str, dict]:
-    """合并后的字段白名单。与 demo 的 FIELD_RULES 同形，便于对照理解。"""
+    """合并后的字段白名单（扁平键 -> 规则）。"""
     merged: dict[str, dict] = {}
     for contribution in _GROUPS.values():
         merged.update(contribution.fields)
@@ -326,8 +326,8 @@ def validate_patch(patch: dict) -> tuple[dict, list[dict]]:
         return cleaned, problems
 
     # 插件级跨字段校验：插件声明什么由它自己决定，平台只负责调用与汇总。
-    # merged 是**扁平的完整配置视图**（键形如 "demo.echo_text"）：
-    # 插件声明与校验使用的都是完整键，若传嵌套结构，merged.get("demo.upper") 恒为 None，
+    # merged 是**扁平的完整配置视图**（键形如 "kb.top_k"）：
+    # 插件声明与校验使用的都是完整键，若传嵌套结构，merged.get("kb.min_score") 恒为 None，
     # 跨字段校验会静默失效——这类缺陷不会报错，只会"规则不生效"。
     merged = values()
     merged.update(cleaned)

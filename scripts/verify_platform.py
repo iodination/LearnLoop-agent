@@ -69,7 +69,7 @@ def main() -> int:
         if summary.get("failed"):
             problems.append(f"{summary['failed']} 个插件加载失败")
         if not report_data["tools"]:
-            problems.append("没有任何工具注册：至少启用 demo.hello 或一个工具插件")
+            problems.append("没有任何工具注册：请检查 W1–W6 核心插件是否启用")
         if not report_data["task_types"]:
             problems.append("没有任何任务类型注册：任务台将无法提交")
 

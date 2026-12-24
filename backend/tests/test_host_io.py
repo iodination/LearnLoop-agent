@@ -1,6 +1,6 @@
 """W0 平台能力测试：文件上传/下载/删除，以及内部创建任务。
 
-这些测试只依赖平台自身，不需要任何业务插件（除 create_task 使用 demo_run 外）。
+这些测试只依赖平台自身（create_task 使用核心任务类型 ingest_document）。
 """
 
 import io
@@ -74,11 +74,11 @@ def test_create_task_from_host(app):
     from infra.models import Task, db
 
     with app.app_context():
-        task_id = create_task("demo_run", {"text": "x"})
+        task_id = create_task("ingest_document", {"file_id": "x"})
         assert task_id
         row = db.session.get(Task, task_id)
         assert row is not None
-        assert row.type == "demo_run"
+        assert row.type == "ingest_document"
         assert row.state == "QUEUED"
 
 

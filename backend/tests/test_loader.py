@@ -1,6 +1,19 @@
-"""加载器测试：发现、校验、依赖、半装回滚。"""
+"""加载器测试：发现、校验、依赖、半装回滚。
+
+main 已移除示例插件，这里的真实插件断言只针对 W1–W6 核心插件；
+合成插件目录（sample.*）只用于校验失败路径。
+"""
 
 import pytest
+
+CORE_PLUGIN_IDS = {
+    "kb.store", "kb.embed", "kb.search", "kb.qa", "kb.entry",
+    "ingest.parse", "ingest.chunk", "ingest.entry",
+    "video.fetch", "video.transcribe", "video.entry",
+    "tutor.parse", "tutor.plan", "tutor.guide", "tutor.draft", "tutor.entry",
+    "review.schedule", "review.weakpoint", "review.entry",
+    "insight.stats", "insight.entry",
+}
 
 
 def _states():
@@ -11,69 +24,80 @@ def _states():
     return {r.id: r.state for r in report.plugins}
 
 
-def test_demo_plugins_all_enabled(app):
+def test_core_plugins_all_enabled(app):
     states = _states()
-    assert states["demo.hello"] == "enabled"
-    assert states["demo.page"] == "enabled"
-    assert states["demo.settings"] == "enabled"
-    assert states["demo.full"] == "enabled"
+    assert set(states) == CORE_PLUGIN_IDS
+    assert all(state == "enabled" for state in states.values()), states
 
 
 def test_tools_registered(app):
     from core.registry import tools as tool_reg
 
     names = tool_reg.registry().names()
-    assert "demo_echo" in names
-    assert "demo_full_note" in names
-    assert tool_reg.registry().owner_of("demo_echo") == "demo.hello"
+    assert {"kb_search", "kb_ingest_chunks", "video_fetch", "tutor_plan_steps"} <= set(names)
+    assert tool_reg.registry().owner_of("kb_search") == "kb.search"
+    assert tool_reg.registry().owner_of("video_fetch") == "video.fetch"
+    assert not any(name.startswith("demo_") for name in names)
 
 
 def test_task_type_registered(app):
     from core.registry import tasks as task_reg
 
-    assert "demo_run" in task_reg.registry().codes()
-    assert task_reg.registry().get("demo_run").owner == "demo.full"
+    assert set(task_reg.registry().codes()) == {"ingest_document", "tutoring", "video_ingest"}
+    assert task_reg.registry().get("ingest_document").owner == "ingest.entry"
+    assert task_reg.registry().get("video_ingest").owner == "video.entry"
+    assert task_reg.registry().get("tutoring").owner == "tutor.entry"
 
 
 def test_settings_groups_merged(app):
     from core.registry import settings as settings_reg
 
-    keys = [g["key"] for g in settings_reg.groups()]
-    assert "demo" in keys and "demofull" in keys
-    assert settings_reg.field_rules()["demo.echo_text"]["label"] == "回显文本"
+    keys = {g["key"] for g in settings_reg.groups()}
+    assert {"kb", "ingest", "video", "tutor", "review", "insight"} <= keys
+    assert "demo" not in keys and "demofull" not in keys
+    assert settings_reg.field_rules()["ingest.chunk_target_chars"]["label"] == "目标块长（字符）"
 
 
 def test_plugin_table_created(app):
     from infra import db as infra_db
 
     with app.app_context():
-        assert "plg_demo_full_note" in infra_db.table_names()
+        tables = infra_db.table_names()
+        assert "plg_kb_store_item" in tables
+        assert "plg_ingest_material" in tables
+        assert "plg_video_fetch_source" in tables
+        assert "plg_demo_full_note" not in tables
 
 
 def test_plugin_state_persisted(app):
     from infra.models import PluginState, db
 
     with app.app_context():
-        row = db.session.get(PluginState, "demo.hello")
+        row = db.session.get(PluginState, "kb.search")
         assert row is not None
         assert row.state == "enabled"
+
+
+def _write_plugin(plugins, dirname: str, manifest: str, health: bool = True) -> None:
+    bad = plugins / dirname
+    bad.mkdir(parents=True)
+    (bad / "__init__.py").write_text("", encoding="utf-8")
+    (bad / "manifest.py").write_text(manifest, encoding="utf-8")
+    if health:
+        (bad / "health.py").write_text(
+            "from core.host import HealthItem\n"
+            "ITEMS = [HealthItem(name='x', check=lambda: (True, 'ok'))]\n",
+            encoding="utf-8",
+        )
 
 
 def test_dir_name_must_match_plugin_id(tmp_path, monkeypatch):
     """目录名与 id 不一致必须拒绝：这是"复制目录后忘改 id"的典型事故。"""
     plugins = tmp_path / "plugins"
-    bad = plugins / "wrong_dir"
-    bad.mkdir(parents=True)
-    (bad / "__init__.py").write_text("", encoding="utf-8")
-    (bad / "manifest.py").write_text(
-        "MANIFEST = {'id': 'demo.wrong', 'version': '1.0.0', "
+    _write_plugin(
+        plugins, "wrong_dir",
+        "MANIFEST = {'id': 'sample.wrong', 'version': '1.0.0', "
         "'entries': {'health': 'health.py:ITEMS'}}\n",
-        encoding="utf-8",
-    )
-    (bad / "health.py").write_text(
-        "from core.host import HealthItem\n"
-        "ITEMS = [HealthItem(name='x', check=lambda: (True, 'ok'))]\n",
-        encoding="utf-8",
     )
 
     monkeypatch.setenv("MKAP_DATA_DIR", str(tmp_path / "data"))
@@ -96,12 +120,10 @@ def test_dir_name_must_match_plugin_id(tmp_path, monkeypatch):
 
 def test_manifest_invalid_is_reported(tmp_path, monkeypatch):
     plugins = tmp_path / "plugins"
-    bad = plugins / "demo_bad"
-    bad.mkdir(parents=True)
-    (bad / "__init__.py").write_text("", encoding="utf-8")
-    (bad / "manifest.py").write_text(
-        "MANIFEST = {'id': 'demo.bad', 'version': 'not-semver', 'entries': {}}\n",
-        encoding="utf-8",
+    _write_plugin(
+        plugins, "sample_bad",
+        "MANIFEST = {'id': 'sample.bad', 'version': 'not-semver', 'entries': {}}\n",
+        health=False,
     )
 
     monkeypatch.setenv("MKAP_DATA_DIR", str(tmp_path / "data"))
@@ -123,18 +145,10 @@ def test_manifest_invalid_is_reported(tmp_path, monkeypatch):
 
 def test_dependency_missing_is_reported(tmp_path, monkeypatch):
     plugins = tmp_path / "plugins"
-    dep = plugins / "demo_needy"
-    dep.mkdir(parents=True)
-    (dep / "__init__.py").write_text("", encoding="utf-8")
-    (dep / "manifest.py").write_text(
-        "MANIFEST = {'id': 'demo.needy', 'version': '1.0.0', "
+    _write_plugin(
+        plugins, "sample_needy",
+        "MANIFEST = {'id': 'sample.needy', 'version': '1.0.0', "
         "'requires': ['not.exists'], 'entries': {'health': 'health.py:ITEMS'}}\n",
-        encoding="utf-8",
-    )
-    (dep / "health.py").write_text(
-        "from core.host import HealthItem\n"
-        "ITEMS = [HealthItem(name='needy', check=lambda: (True, 'ok'))]\n",
-        encoding="utf-8",
     )
 
     monkeypatch.setenv("MKAP_DATA_DIR", str(tmp_path / "data"))
@@ -161,15 +175,18 @@ def test_disabled_plugin_is_skipped(tmp_path, monkeypatch):
     import shutil
     from pathlib import Path
 
-    # 临时插件目录里需要有一个真实插件，否则没有被禁用的对象可标记
+    # 临时插件目录里需要有一个真实核心插件，否则没有被禁用的对象可标记
     backend = Path(__file__).resolve().parents[1]
     plugins = tmp_path / "plugins"
-    shutil.copytree(backend / "plugins" / "demo_hello", plugins / "demo_hello")
+    shutil.copytree(
+        backend / "plugins" / "insight_stats", plugins / "insight_stats",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
 
     data = tmp_path / "data"
     data.mkdir(parents=True)
     (data / "settings.json").write_text(
-        json.dumps({"plugins": {"disabled": ["demo.hello", "demo.full"]}}), encoding="utf-8"
+        json.dumps({"plugins": {"disabled": ["insight.stats"]}}), encoding="utf-8"
     )
 
     monkeypatch.setenv("MKAP_DATA_DIR", str(data))
@@ -186,4 +203,4 @@ def test_disabled_plugin_is_skipped(tmp_path, monkeypatch):
     from core import loader
 
     states = {r.id: r.state for r in loader.last().plugins}
-    assert states.get("demo.hello") == "disabled"
+    assert states.get("insight.stats") == "disabled"

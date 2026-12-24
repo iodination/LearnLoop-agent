@@ -26,12 +26,6 @@
 # ---------------------------------------------------------------------------
 # 示例插件：一人一目录（把账号换成真实成员；新增插件时复制一行改路径）
 # ---------------------------------------------------------------------------
-/backend/plugins/demo_hello/     @core-owner
-/backend/plugins/demo_page/      @core-owner
-/backend/plugins/demo_settings/  @core-owner
-/backend/plugins/demo_full/      @core-owner
-/frontend/src/plugins/demo_page/     @core-owner
-/frontend/src/plugins/demo_settings/ @core-owner
 
 # 新插件示例（复制后改账号）：
 # /backend/plugins/<id下划线>/      @成员账号

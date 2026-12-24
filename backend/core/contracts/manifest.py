@@ -88,7 +88,7 @@ class PluginManifest:
             problems.append("order 必须是整数")
 
         if self.group and not re.match(constants.SETTINGS_GROUP_PATTERN, self.group):
-            problems.append("group 必须是单段小写标识符（如 demo_chain）")
+            problems.append("group 必须是单段小写标识符（如 course_chain）")
 
         if not isinstance(self.frontend_entry, bool):
             problems.append("frontend_entry 必须是布尔值 true/false")

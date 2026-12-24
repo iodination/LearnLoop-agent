@@ -10,10 +10,10 @@
 
     class EchoTool(Tool):
         spec = ToolSpec(
-            name="demo_echo",
+            name="sample_echo",
             description="把输入原样返回，用于验证工具通路",
             schema={"type": "object", "properties": {"text": {"type": "string"}}},
-            error_codes=["DEMO_HELLO_EMPTY"],
+            error_codes=["SAMPLE_EMPTY"],
         )
         def run(self, ctx, **kwargs):
             ...
@@ -92,7 +92,7 @@ class ToolSpec:
         if not name:
             problems.append("name 不得为空")
         elif not name.replace("_", "").isalnum() or not name[0].islower():
-            problems.append("name 必须是下划线风格的小写标识（如 demo_echo）")
+            problems.append("name 必须是下划线风格的小写标识（如 sample_echo）")
         elif not (TOOL_NAME_PATTERN_MIN <= len(name) <= TOOL_NAME_PATTERN_MAX):
             problems.append(f"name 长度必须在 {TOOL_NAME_PATTERN_MIN}~{TOOL_NAME_PATTERN_MAX} 之间")
 

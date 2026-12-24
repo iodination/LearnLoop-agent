@@ -153,7 +153,7 @@ def known_codes() -> dict[str, ErrorInfo]:
 
 
 def code_prefix(plugin_id: str) -> str:
-    """插件错误码前缀：`demo.hello` -> `DEMO_HELLO_`。"""
+    """插件错误码前缀：`kb.search` -> `KB_SEARCH_`。"""
     return plugin_id.upper().replace(".", "_") + "_"
 
 

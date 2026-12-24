@@ -40,7 +40,7 @@ def test_api_guard_requires_session_csrf_and_known_host(app, client):
 
     assert client.get("/api/tasks").status_code == 200
 
-    body = {"type": "demo_run", "params": {"text": "guard"}}
+    body = {"type": "ingest_document", "params": {"file_id": "guard-file"}}
     # 有 Cookie 但写请求没有 X-MKAP-Client 自定义头 → CSRF 拒绝
     no_header = client.post("/api/tasks", json=body)
     assert no_header.status_code == 403 and no_header.get_json()["code"] == "CSRF_REQUIRED"
@@ -192,17 +192,21 @@ def test_video_task_params_url_never_reaches_download(app, client, execute, monk
 # INT-01：任务参数 JSON Schema 在创建任务时执行
 # ---------------------------------------------------------------------------
 def test_task_params_schema_is_enforced_at_creation(app, client):
-    wrong_type = client.post("/api/tasks", json={"type": "demo_run", "params": {"text": 123}})
+    wrong_type = client.post(
+        "/api/tasks", json={"type": "ingest_document", "params": {"file_id": 123}},
+    )
     assert wrong_type.status_code == 400
     assert wrong_type.get_json()["code"] == "BAD_PARAMS"
-    assert "params.text" in wrong_type.get_json()["error"]
+    assert "params.file_id" in wrong_type.get_json()["error"]
 
     missing = client.post("/api/tasks", json={"type": "ingest_document", "params": {}})
     assert missing.status_code == 400
     assert missing.get_json()["code"] == "BAD_PARAMS"
     assert "file_id" in missing.get_json()["error"]
 
-    ok = client.post("/api/tasks", json={"type": "demo_run", "params": {"text": "ok"}})
+    ok = client.post(
+        "/api/tasks", json={"type": "ingest_document", "params": {"file_id": "ok"}},
+    )
     assert ok.status_code == 201
 
     from core import host
@@ -262,7 +266,8 @@ def test_dependency_failure_propagates_to_all_dependents(tmp_path, monkeypatch):
         # 无关/独立插件不受影响
         assert by_id["insight.stats"].state == "enabled"
         assert by_id["insight.entry"].state == "enabled"
-        assert by_id["demo.hello"].state == "enabled"
+        assert by_id["video.fetch"].state == "enabled"
+        assert not any(pid.startswith("demo.") for pid in by_id)
     finally:
         reset_all()
 
@@ -275,7 +280,9 @@ def test_runner_orphans_and_cancel_gate_resume(app, client):
     from infra import state as state_mod
     from infra.runner import runner
 
-    resp = client.post("/api/tasks", json={"type": "demo_run", "params": {"text": "x"}})
+    resp = client.post(
+        "/api/tasks", json={"type": "ingest_document", "params": {"file_id": "x"}},
+    )
     task_id = resp.get_json()["data"]["id"]
     with app.app_context():
         ok, msg = state_mod.transition(task_id, constants.TASK_RUNNING, expect=constants.TASK_QUEUED)
@@ -314,7 +321,9 @@ def test_run_task_honours_cancel_event_before_next_decision(app, client):
     from config import constants
     from infra import state as state_mod
 
-    resp = client.post("/api/tasks", json={"type": "demo_run", "params": {"text": "x"}})
+    resp = client.post(
+        "/api/tasks", json={"type": "ingest_document", "params": {"file_id": "x"}},
+    )
     task_id = resp.get_json()["data"]["id"]
 
     class NeverCallDecider:

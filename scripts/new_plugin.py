@@ -7,7 +7,7 @@
     python ../scripts/new_plugin.py team.myplug --dry-run
 
 该脚本存在的目的：新建插件时最易出现以下三类错误——
-   1) 目录名与 id 不一致（demo.myplug 与 demo_myplug）
+1) 目录名与 id 不一致（sample.myplug 与 sample_myplug）
    2) 遗漏 entries（插件未加载且无显式报错）
    3) 从其他插件复制后未修改 id / 工具名 / 表名前缀
 脚手架保证这三项一次写对，业务逻辑仍需自行实现。

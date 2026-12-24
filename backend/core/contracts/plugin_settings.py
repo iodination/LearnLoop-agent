@@ -14,10 +14,10 @@
     from core.contracts.plugin_settings import SettingsContribution, SettingsGroup
 
     SETTINGS = SettingsContribution(
-        group=SettingsGroup(key="demo", label="示例插件", order=90),
+        group=SettingsGroup(key="sample", label="示例插件", order=90),
         defaults={"echo_text": "你好"},
         fields={
-            "demo.echo_text": {"type": str, "min_len": 1, "label": "回显文本"},
+            "sample.echo_text": {"type": str, "min_len": 1, "label": "回显文本"},
         },
         check=my_connectivity_fn,
     )

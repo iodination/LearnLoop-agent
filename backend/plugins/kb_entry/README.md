@@ -45,5 +45,5 @@ E2（6 条 HTTP 接口）、E6、E7（前端页面，manifest 声明 `frontend: 
 ## 已知限制
 
 - 当前没有条目删除/编辑接口（知识条目来自写入方提交的 chunks，幂等更新由 provenance 控制）。
-- 接口直接调用工具，不经过任务轨迹与预算（与 demo.hello 的 echo 接口同类，用于界面与调试）。
+- 接口直接调用工具，不经过任务轨迹与预算（属于面向界面与调试的直接调用接口）。
 - 分页上限 `limit ≤ 100`；`source_type` 只接受 `document` / `video` / `other`。

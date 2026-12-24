@@ -4,7 +4,7 @@
 表示不同含义时，前端与 Agent 的处置就会互相矛盾——而这类缺陷只在
 "两个插件同时启用"时才出现，最难查。
 
-所以插件错误码必须带前缀：`demo.hello` 只能登记 `DEMO_HELLO_*`。
+所以插件错误码必须带前缀：`kb.search` 只能登记 `KB_SEARCH_*`。
 """
 
 from core.errors import ErrorInfo, code_prefix, register_catalog

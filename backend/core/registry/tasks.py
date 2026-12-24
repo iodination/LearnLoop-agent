@@ -47,7 +47,7 @@ def validate(task_type: TaskType) -> list[str]:
     if not isinstance(task_type, TaskType):
         return ["必须是 core.contracts.task.TaskType 实例"]
     if not re.match(constants.TASK_TYPE_PATTERN, task_type.code or ""):
-        problems.append("code 必须是小写下划线风格（如 demo_run）")
+        problems.append("code 必须是小写下划线风格（如 ingest_document）")
     if not task_type.title:
         problems.append("title 不得为空（前端要显示）")
     if task_type.params_schema is not None and not isinstance(task_type.params_schema, dict):

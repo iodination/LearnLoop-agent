@@ -10,7 +10,7 @@
 
     TASKS = [
         TaskType(
-            code="demo_run",
+            code="sample_run",
             title="示例任务",
             description="跑一遍示例工具链",
             params_schema={"type": "object", "properties": {"text": {"type": "string"}}},
