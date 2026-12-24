@@ -7,37 +7,26 @@
 > 既有业务功能按课程要求全部废止（原实现保留于本地，处置方式见
 > [既有功能处置与复用说明](平台化/03-既有功能处置与复用说明.md)）。
 
-> **可选分支说明**：当前分支 `feat/video-impl` 是**外置可选插件分支**，在基础平台与 W1 知识库内核之上额外包含
-> **W3 视频知识化**（`video.fetch` / `video.transcribe` / `video.entry` 与 `/video` 页面）。
-> 主干 `main` 默认**不包含**本插件；不需要视频知识化的用户请直接使用 `main`，无需下载或合并本分支。
-> 需要视频知识化的用户可下载本分支 ZIP，或按下方说明只检出 W3 相关文件到自己的主干工作区。
+> **W1–W6 均为 `main` 的核心插件**：知识库（W1）、资料库（W2）、视频知识化（W3）、作业辅导（W4）、复习（W5）、学习看板（W6），随主干提供，无需单独下载或合并其他分支。
 
 ---
 
-## 外置可选插件（按需下载）
+## 视频知识化插件（W3）
 
-**主干 `main` 的默认下载 / 默认构建只包含基础框架与 W1 知识库内核**，不包含 W3 视频知识化。
-W3 作为**外置可选插件**单独维护在可选分支，需要该功能的用户按需下载，不需要的用户无需下载任何 W3 文件：
+平台默认包含 **W3 视频知识化插件**（插件组 `video`：`video.fetch` / `video.transcribe` / `video.entry`，界面路由 `/video`）：
+视频链接或本地文件 → 抓取 → 本地语音转写 → 时间戳分块 → 写入知识库。
 
-| 外置可选插件 | 内容 | 按需获取方式 | 额外依赖（不写入 `backend/requirements.txt`） |
-| --- | --- | --- | --- |
-| W3 视频知识化（插件组 `video`：`video.fetch` / `video.transcribe` / `video.entry`，页面 `/video`） | 视频链接或本地文件 → 抓取 → 本地语音转写 → 时间戳分块 → 写入知识库 | GitHub 切换/下载分支 [`feat/video-impl`](https://github.com/iodination/LearnLoop-agent/tree/feat/video-impl) 的 ZIP；或本地 `git fetch origin feat/video-impl` 后按需检出（见下） | `yt-dlp`、`faster-whisper`，系统 `ffmpeg`/`ffprobe`；本地 Whisper 模型目录（设置项 `video.whisper_dir` 等） |
+| 项 | 说明 |
+| --- | --- |
+| 插件组 | `video`（`video.fetch` / `video.transcribe` / `video.entry`） |
+| 任务类型 | `video_ingest`（抓取 → 转写 → 分块 → `kb_ingest_chunks`，分批断点续跑） |
+| 额外依赖（**不写入** `backend/requirements.txt`，按需安装） | `yt-dlp`、`faster-whisper`，系统 `ffmpeg` / `ffprobe`；本地 Whisper 模型目录（设置项 `video.whisper_dir` 等） |
+| 接口/表/设置 | `/api/plugins/video.entry/sources`；`plg_video_fetch_source` / `plg_video_fetch_segment`；设置组 `video`（由 `video.transcribe` 声明） |
 
-> 说明：W3 的接口、任务、错误码、表名、设置与界面要求见其分支内 `backend/plugins/video_*/README.md`；本仓库工作包文档（`工作包/`）不进版本库。
-
-按需安装到现有工作区（只取 W3 相关文件；不需要时不要执行）：
-
-```bash
-git fetch origin feat/video-impl
-git checkout origin/feat/video-impl -- \
-  backend/plugins/video_fetch backend/plugins/video_transcribe backend/plugins/video_entry \
-  frontend/src/plugins/video_entry \
-  backend/tests/test_contract_video.py backend/tests/test_video_real_model.py
-pip install yt-dlp faster-whisper        # 可选依赖：仅启用 W3 时需要
-```
-
-下载整包也可以直接使用 GitHub 上 `feat/video-impl` 分支的 Download ZIP；**不使用该分支时，主干 `main` 的下载与启动不包含 W3 插件，也不会注册 `video_ingest` 任务或 `/video` 页面**。
-启用 W3 后在设置页填写 `video.whisper_dir`（faster-whisper/CTranslate2 本地模型目录，含 `model.bin`）与 `video.whisper_fallback_dir` 即可。
+- 未安装额外依赖或未配置模型目录时，W3 插件仍可加载，但对应健康项会报不可用，相关工具/任务返回可读错误，不影响平台与知识库基础功能。
+- 启用方式：`pip install yt-dlp faster-whisper`（或按插件 README 说明），并在设置页填写 `video.whisper_dir`（faster-whisper/CTranslate2 本地模型目录，含 `model.bin`）与 `video.whisper_fallback_dir`；随后在「视频知识化」页面提交链接或本地文件。
+- 详细契约与已知限制见 `backend/plugins/video_fetch/README.md`、`backend/plugins/video_transcribe/README.md`、`backend/plugins/video_entry/README.md`；本仓库工作包文档（`工作包/`）不进版本库。
+- W3 属于 `main` 的核心插件，随主干 `main` 提供，无需再单独下载。
 
 ---
 

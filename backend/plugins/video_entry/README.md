@@ -1,9 +1,7 @@
 # video.entry（视频知识化 · 入口）
 
-> **外置可选插件**：本插件属于 W3 视频知识化，仅随可选分支 `feat/video-impl` 提供；主干 `main` 默认不下载、不加载、不注册 `/video` 页面。
-
 组 `video` 的前端入口插件，依赖 `video.transcribe`（传递依赖 `video.fetch`）、
-`kb.embed` 与 `kb.store`。
+`kb.embed` 与 `kb.store`，随平台主干 `main` 提供。
 
 ## 负责什么
 
