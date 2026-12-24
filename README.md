@@ -6,6 +6,8 @@
 > **基线版本 `v1.0.0`**：内核 + 9 个扩展点 + 9 个示例插件 + 协作工具链。
 > 既有业务功能按课程要求全部废止（原实现保留于本地，处置方式见
 > [既有功能处置与复用说明](平台化/03-既有功能处置与复用说明.md)）。
+>
+> **W1–W6 均为 `main` 的核心插件**：知识库（W1）、资料库（W2）、视频知识化（W3）、作业辅导（W4）、复习（W5）、学习看板（W6），随主干提供，无需单独下载或合并其他分支。
 
 ---
 
@@ -24,7 +26,7 @@
 - 未安装额外依赖或未配置模型目录时，W3 插件仍可加载，但对应健康项会报不可用，相关工具/任务返回可读错误，不影响平台与知识库基础功能。
 - 启用方式：`pip install yt-dlp faster-whisper`（或按插件 README 说明），并在设置页填写 `video.whisper_dir`（faster-whisper/CTranslate2 本地模型目录，含 `model.bin`）与 `video.whisper_fallback_dir`；随后在「视频知识化」页面提交链接或本地文件。
 - 详细契约与已知限制见 `backend/plugins/video_fetch/README.md`、`backend/plugins/video_transcribe/README.md`、`backend/plugins/video_entry/README.md`；本仓库工作包文档（`工作包/`）不进版本库。
-- W3 最初以外置可选插件形式维护在 `feat/video-impl` 分支，现已合并回主干 `main`，无需再单独下载。
+- W3 属于 `main` 的核心插件，随主干 `main` 提供，无需再单独下载。
 
 ---
 
