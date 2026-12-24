@@ -110,6 +110,8 @@ def get_task(task_id: str) -> dict | None:
         "result": json.loads(task.result) if task.result else None,
         "error_code": task.error_code,
         "created_at": task.created_at.isoformat(timespec="seconds") if task.created_at else None,
+        "started_at": task.started_at.isoformat() if task.started_at else None,
+        "finished_at": task.finished_at.isoformat() if task.finished_at else None,
     }
 
 
