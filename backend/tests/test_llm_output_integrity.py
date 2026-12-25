@@ -1,5 +1,6 @@
 """DEF-06 / DEF-08 回归：思考模型截断、非法 JSON、误判覆盖与悬空引用。"""
 
+import importlib
 import json
 import sys
 from pathlib import Path
@@ -10,6 +11,21 @@ import pytest
 _BACKEND = Path(__file__).resolve().parents[1]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
+
+
+@pytest.fixture(autouse=True)
+def _loaded_plugin_app(app):
+    """通过真实 loader 加载插件，避免测试再以 `plugins.*` 重复导入模型表。"""
+    return app
+
+
+def _plugin_service(tool_name, suffix):
+    from core.registry import tools as tool_reg
+
+    tool = tool_reg.resolve_tool(tool_name)
+    assert tool is not None, f"工具 {tool_name} 未注册"
+    package = sys.modules[tool.__class__.__module__].__package__
+    return importlib.import_module(f"{package}.{suffix}")
 
 
 def _response(content, finish_reason="stop", reasoning_tokens=0, total_tokens=100):
@@ -27,9 +43,7 @@ def _response(content, finish_reason="stop", reasoning_tokens=0, total_tokens=10
 # DEF-06：tutor.guide 输出完整性
 # ---------------------------------------------------------------------------
 def _guide_module():
-    from plugins.tutor_guide.service import guide as guide_module
-
-    return guide_module
+    return _plugin_service("tutor_guide", "service.guide")
 
 
 def test_guide_length_truncation_is_not_success_and_retries_with_double_budget(monkeypatch):
@@ -167,7 +181,7 @@ def _hits(n=3):
 
 
 def _prepare_qa(monkeypatch, replies):
-    from plugins.kb_qa.service import qa
+    qa = _plugin_service("kb_ask", "service.qa")
 
     calls = []
     replies = iter(replies)
@@ -305,7 +319,7 @@ def test_qa_invalid_json_once_then_valid_retry_succeeds_without_leaking_first(mo
 
 
 def test_qa_budgets_follow_user_settings(monkeypatch):
-    from plugins.kb_qa.service import qa as qa_module
+    qa_module = _plugin_service("kb_ask", "service.qa")
 
     configured = {
         "model.generation_max_tokens": 1536,

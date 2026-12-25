@@ -220,13 +220,13 @@ def run_task(
             log.exception("构造决策源失败")
             _finish(task_id, constants.TASK_FAILED, error_code="DECIDE_ERROR",
                     result={"summary": f"无法为任务类型 {task.type} 构造决策源：{exc}"})
-            return {"ok": False, "error": str(exc)}
+            return {"ok": False, "state": constants.TASK_FAILED, "error": str(exc)}
 
     if decider is None:
         # 任务类型未注册：这是配置/插件问题，不是程序异常，必须给出可读原因
         _finish(task_id, constants.TASK_FAILED, error_code="NO_TASK_TYPE",
                 result={"summary": f"任务类型 {task.type} 未注册，请检查提供该类型的插件是否已启用"})
-        return {"ok": False, "error": "NO_TASK_TYPE"}
+        return {"ok": False, "state": constants.TASK_FAILED, "error": "NO_TASK_TYPE"}
 
     budget = budget or Budget.from_settings()
     budget.start()
@@ -263,8 +263,9 @@ def run_task(
         except Exception as exc:  # noqa: BLE001
             log.exception("decide failed")
             _finish(task_id, constants.TASK_FAILED, error_code="DECIDE_ERROR",
-                    result={"summary": f"决策失败：{exc}", "tokens": budget.tokens_used})
-            return {"ok": False, "error": str(exc)}
+                    result={"summary": f"决策失败：{exc}", "steps": _turn_count(task_id),
+                            "tokens": budget.tokens_used})
+            return {"ok": False, "state": constants.TASK_FAILED, "error": str(exc)}
 
         ctx.token_used += decision.tokens
         budget.add_tokens(decision.tokens)

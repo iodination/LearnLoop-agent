@@ -1,5 +1,6 @@
 """用户可调生成预算：设置项默认值、持久化、跨字段校验与两个业务调用点生效。"""
 
+import importlib
 import sys
 from pathlib import Path
 
@@ -10,6 +11,15 @@ if str(_BACKEND) not in sys.path:
 
 def _problems_by_key(problems):
     return {item.get("key") for item in problems}
+
+
+def _plugin_service(tool_name, suffix):
+    from core.registry import tools as tool_reg
+
+    tool = tool_reg.resolve_tool(tool_name)
+    assert tool is not None, f"工具 {tool_name} 未注册"
+    package = sys.modules[tool.__class__.__module__].__package__
+    return importlib.import_module(f"{package}.{suffix}")
 
 
 def test_generation_budget_settings_defaults_and_user_adjustment(app, client):
@@ -39,8 +49,8 @@ def test_generation_budget_settings_defaults_and_user_adjustment(app, client):
     assert get_setting("model.generation_max_tokens") == 2048
 
     # 新值落盘并同时驱动 tutor.guide 与 kb.qa 的调用预算。
-    from plugins.kb_qa.service import qa
-    from plugins.tutor_guide.service import guide
+    qa = _plugin_service("kb_ask", "service.qa")
+    guide = _plugin_service("tutor_guide", "service.guide")
 
     assert guide._guide_token_budgets() == (2048, 6144)
     assert qa._qa_token_budgets() == (2048, 6144)
