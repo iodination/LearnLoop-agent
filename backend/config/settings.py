@@ -22,6 +22,13 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_ROOT = PROJECT_ROOT / "backend"
 
+# 官方演示示例的默认接入（2026-12）：base_url 不带 /v1，模型为 deepseek-flash。
+OFFICIAL_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+OFFICIAL_DEEPSEEK_MODEL = "deepseek-flash"
+# 旧版本内置但当前官方端点不再提供的模型名；仅在仍指向 DeepSeek 官方主机时迁移，
+# 不覆盖用户自己配置的第三方兼容网关。
+_LEGACY_OFFICIAL_MODELS = {"deepseek-chat", "deepseek-v4.1-flash"}
+
 
 def data_dir() -> Path:
     """数据目录（库、日志、settings.json）。可被 MKAP_DATA_DIR 改写。"""
@@ -85,9 +92,12 @@ DEFAULT_SETTINGS = {
     },
     "model": {
         # 平台级模型网关（Host API 统一出口），插件不得自建客户端
-        "llm_base_url": "https://api.deepseek.com/v1",
-        "llm_model": "deepseek-chat",
+        "llm_base_url": OFFICIAL_DEEPSEEK_BASE_URL,
+        "llm_model": OFFICIAL_DEEPSEEK_MODEL,
         "multimodal_model": "",
+        # 思考模型的结构化/长文本输出单次预算（含推理 token）。用户可在设置页调整。
+        "generation_max_tokens": 4096,
+        "generation_retry_max_tokens": 8192,
     },
     "budget": {
         "max_steps": 40,
@@ -142,7 +152,20 @@ def load_settings() -> dict:
     if not settings_file().exists():
         save_settings(DEFAULT_SETTINGS)
         return copy.deepcopy(DEFAULT_SETTINGS)
-    return _deep_merge(DEFAULT_SETTINGS, _load_raw())
+    return _migrate_legacy_model(_deep_merge(DEFAULT_SETTINGS, _load_raw()))
+
+
+def _migrate_legacy_model(settings: dict) -> dict:
+    """把旧官方默认配置迁到当前官方示例；自定义非官方网关保持原样。"""
+    model = settings.get("model")
+    if not isinstance(model, dict):
+        return settings
+    base = str(model.get("llm_base_url") or "").strip().rstrip("/").lower()
+    name = str(model.get("llm_model") or "").strip().lower()
+    if base in {"https://api.deepseek.com", "https://api.deepseek.com/v1"} and name in _LEGACY_OFFICIAL_MODELS:
+        model["llm_base_url"] = OFFICIAL_DEEPSEEK_BASE_URL
+        model["llm_model"] = OFFICIAL_DEEPSEEK_MODEL
+    return settings
 
 
 def save_settings(data: dict) -> None:

@@ -2,7 +2,7 @@
 
 import json
 
-from core.host import llm_available, llm_chat, resolve_tool
+from core.host import get_setting, llm_available, llm_chat, resolve_tool
 
 from . import store
 from .errors import TutorGuideError
@@ -21,6 +21,28 @@ _LEVEL_INSTRUCTIONS = {
     "L3": "给出详细的分步指导（每步做什么、检查点、易错点），不要给可直接提交的完整答案。",
     "L4": "给出完整的示范解答（模型生成的示范内容，不可直接提交）。",
 }
+
+# deepseek-flash 等思考模型的推理 token 与正文共享 max_tokens。默认初始 4096、
+# 截断重试 8192；用户可在设置页的「模型服务 / 单次生成预算」中调整。
+_DEFAULT_INITIAL_TOKENS = 4096
+_DEFAULT_RETRY_TOKENS = 8192
+_MIN_INITIAL_TOKENS, _MAX_INITIAL_TOKENS = 256, 32768
+_MIN_RETRY_TOKENS, _MAX_RETRY_TOKENS = 512, 65536
+
+
+def _guide_token_budgets() -> tuple[int, int]:
+    """读取用户可调预算并在平台安全范围内归一化。"""
+    try:
+        initial = int(get_setting("model.generation_max_tokens", _DEFAULT_INITIAL_TOKENS))
+    except (TypeError, ValueError):
+        initial = _DEFAULT_INITIAL_TOKENS
+    try:
+        retry = int(get_setting("model.generation_retry_max_tokens", _DEFAULT_RETRY_TOKENS))
+    except (TypeError, ValueError):
+        retry = _DEFAULT_RETRY_TOKENS
+    initial = max(_MIN_INITIAL_TOKENS, min(_MAX_INITIAL_TOKENS, initial))
+    retry = max(_MIN_RETRY_TOKENS, min(_MAX_RETRY_TOKENS, retry))
+    return initial, max(initial, retry)
 
 
 def _run_tool(name: str, **kwargs):
@@ -78,21 +100,68 @@ def _get_step(assignment_id: str, seq):
 
 
 def _call_llm(messages: list) -> str:
-    try:
-        if not llm_available():
-            raise TutorGuideError("TUTOR_GUIDE_LLM_FAILED", "未配置模型密钥（MKAP_LLM_API_KEY）")
-        resp = llm_chat(messages, temperature=0.2, max_tokens=1500)
-    except TutorGuideError:
-        raise
-    except Exception as exc:  # noqa: BLE001
+    if not llm_available():
         raise TutorGuideError(
-            "TUTOR_GUIDE_LLM_FAILED", f"{type(exc).__name__}: {exc}"
-        ) from exc
-    message = (resp or {}).get("message")
-    content = getattr(message, "content", "") if message is not None else ""
-    if not isinstance(content, str) or not content.strip():
-        raise TutorGuideError("TUTOR_GUIDE_LLM_FAILED", "模型返回空内容")
-    return content.strip()
+            "TUTOR_GUIDE_LLM_FAILED",
+            "未配置模型密钥（DEEPSEEK_API_KEY，兼容 MKAP_LLM_API_KEY）",
+        )
+    budgets = _guide_token_budgets()
+    last_problem = "模型返回空内容"
+    for attempt, max_tokens in enumerate(budgets):
+        try:
+            resp = llm_chat(messages, temperature=0.2, max_tokens=max_tokens)
+        except TutorGuideError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise TutorGuideError(
+                "TUTOR_GUIDE_LLM_FAILED", f"{type(exc).__name__}: {exc}"
+            ) from exc
+
+        finish_reason = resp.get("finish_reason") if isinstance(resp, dict) else None
+        reasoning_tokens = int(
+            (resp.get("reasoning_tokens") if isinstance(resp, dict) else 0) or 0
+        )
+        message = (resp or {}).get("message") if isinstance(resp, dict) else None
+        content = getattr(message, "content", "") if message is not None else ""
+        has_text = isinstance(content, str) and bool(content.strip())
+
+        # 被预算截断的正文（哪怕非空）绝不能作为成功指导返回，给足预算重试一次。
+        if finish_reason == "length":
+            if not has_text:
+                last_problem = (
+                    f"模型返回空内容：思考过程耗尽生成预算（max_tokens={max_tokens}，"
+                    f"推理 token={reasoning_tokens}）"
+                )
+            else:
+                last_problem = (
+                    f"模型输出达到生成预算上限（max_tokens={max_tokens}，"
+                    f"推理 token={reasoning_tokens}），指导内容被截断"
+                )
+            if attempt + 1 < len(budgets):
+                continue
+            break
+        if not has_text:
+            last_problem = (
+                f"模型返回空内容（finish_reason={finish_reason or 'unknown'}，"
+                f"推理 token={reasoning_tokens}）"
+            )
+            # 空正文可能是思考过程耗尽预算；给更大预算一次机会，仍空则明确失败。
+            if attempt + 1 < len(budgets):
+                continue
+            break
+        if finish_reason not in (None, "stop"):
+            # None 仅兼容旧的测试桩/历史响应；真实网关总会返回 finish_reason。
+            raise TutorGuideError(
+                "TUTOR_GUIDE_LLM_FAILED",
+                f"模型未正常完成（finish_reason={finish_reason}），未返回可用指导",
+            )
+        return content.strip()
+
+    raise TutorGuideError(
+        "TUTOR_GUIDE_LLM_FAILED",
+        f"{last_problem}；已按 {budgets[0]}→{budgets[-1]} "
+        "tokens 重试仍不完整，未生成可用指导，请稍后重试",
+    )
 
 
 def guide(assignment_id: str, level: str, step_seq=None) -> dict:

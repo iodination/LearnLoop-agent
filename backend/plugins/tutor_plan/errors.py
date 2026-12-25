@@ -5,6 +5,9 @@ from core.host import CAT_CAPABILITY, CAT_INPUT, CAT_INTERNAL, ErrorInfo
 ERRORS = {
     "TUTOR_PLAN_ASSIGNMENT_NOT_FOUND": ErrorInfo(CAT_INPUT, "作业不存在或已被删除"),
     "TUTOR_PLAN_STEP_NOT_FOUND": ErrorInfo(CAT_INPUT, "作业步骤不存在，请先重新规划"),
+    "TUTOR_PLAN_REPARSE_REQUIRED": ErrorInfo(
+        CAT_INPUT, "作业旧版解析结果缺少可重放原文，请重新提交作业要求"
+    ),
     "TUTOR_PLAN_KB_UNAVAILABLE": ErrorInfo(
         CAT_CAPABILITY, "知识库检索不可用（kb_search 未启用或索引/向量模型不可用）"
     ),

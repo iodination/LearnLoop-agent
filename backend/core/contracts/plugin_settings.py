@@ -55,7 +55,8 @@ class SettingsContribution:
     """一个插件对设置页的贡献。
 
     fields 的每条规则沿用平台既有语法：
-        {"type": str|int|float|bool, "label": str, "choices": [...],
+        {"type": str|int|float|bool, "label": str, "choices": [...] | callable,
+         "empty_choice_label": str,
          "min": num, "max": num, "min_len": int, "pattern": regex,
          "path": "dir"|"file", "allow_empty": bool, "create": bool}
 

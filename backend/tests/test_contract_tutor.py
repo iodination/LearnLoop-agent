@@ -962,3 +962,64 @@ def test_assignment_option_columns_lazy_migration(app, client):
     assert resp.status_code == 200, resp.get_json()
     assert resp.get_json()["data"]["web_search_enabled"] is True
     assert resp.get_json()["data"]["kb_expand_enabled"] is True
+
+
+def test_structured_assignment_plan_keeps_only_real_requirements_and_never_truncates(client, kb_stub):
+    pasted = (
+        "题目描述\n公园门票规定\nDate: 2026-11-01 | Version: 1.0\nTable of Contents\n"
+        "一、题目来源\n二、题目原文\n三、补充约定\n四、作业要求\n五、票种与优惠\n"
+        "一、题目来源\n项\t内容\n题目编号\tExercise-4\n题目名称\t公园门票规定\n"
+        "二、题目原文\n编号\t规定\nR1\t身高 1.2m 以下的儿童免票；\nR2\t在校学生半票。\n"
+        "三、补充约定\n编号\t约定\nC1\t儿童指小于等于 14 岁；\n"
+        "四、作业要求\n"
+        "1.  结合等价类划分和边界值分析法，设计测试用例。\n"
+        "2.  严格遵守题目给定的规定，不得自行增删优惠条款。\n"
+        "3.  输入因素按年龄、身高、身份三个维度划分。\n"
+        "五、票种与优惠\n票种\t含义\n免票\t不收取门票费用\n半票\t按全票价格的一半收取\n"
+    )
+    resp = client.post(
+        "/api/plugins/tutor.entry/assignments",
+        json={"raw_input": pasted, "raw_kind": "text"},
+    )
+    assert resp.status_code == 201, resp.get_json()
+    data = resp.get_json()["data"]
+    assert data["items"] == [
+        "结合等价类划分和边界值分析法，设计测试用例",
+        "输入因素按年龄、身高、身份三个维度划分",
+    ]
+    assert data["constraints"] == ["严格遵守题目给定的规定，不得自行增删优惠条款"]
+    aid = data["assignment_id"]
+    detail = client.get(f"/api/plugins/tutor.entry/assignments/{aid}").get_json()["data"]
+    assert detail["title"] == "公园门票规定"
+    assert detail["parsed"]["parser_version"] >= 2
+    assert detail["parsed"]["is_current"] is True
+    assert any("R1" in x and "免票" in x for x in detail["parsed"]["reference"])
+
+    kb_stub.hits = [_hit()]
+    planned = client.post(f"/api/plugins/tutor.entry/assignments/{aid}/plan", json={})
+    assert planned.status_code == 200, planned.get_json()
+    plan = planned.get_json()["data"]
+    assert [s["action"] for s in plan["steps"]] == data["items"]
+    assert len(plan["steps"]) == 2
+    assert plan["coverage"]["total"] == 2
+    assert plan["requirement_coverage"]["complete"] is True
+    assert plan["requirement_coverage"]["covered"] == plan["requirement_coverage"]["total"] == 2
+    assert plan["requirement_coverage"]["missing"] == []
+    assert plan["requirement_coverage"]["truncated"] is False
+    got = client.get(f"/api/plugins/tutor.entry/assignments/{aid}/steps").get_json()["data"]
+    assert got["requirement_coverage"] == plan["requirement_coverage"]
+
+    # 核心要求多于默认 max_steps=10：全部保留并提示，不产生看似满分的截断计划。
+    many = "\n".join(f"{i}. 完成第{i}项核心任务" for i in range(1, 13))
+    many_id = _new_assignment(client, many)
+    planned_many = client.post(
+        f"/api/plugins/tutor.entry/assignments/{many_id}/plan", json={}
+    ).get_json()["data"]
+    assert len(planned_many["steps"]) == 12
+    assert [s["action"] for s in planned_many["steps"]] == [
+        f"完成第{i}项核心任务" for i in range(1, 13)
+    ]
+    assert planned_many["requirement_coverage"]["complete"] is True
+    assert planned_many["requirement_coverage"]["total"] == 12
+    assert planned_many["coverage"]["total"] == 12
+    assert any("全部保留" in w for w in planned_many["warnings"])

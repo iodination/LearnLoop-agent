@@ -131,6 +131,7 @@ const current = ref(null)
 const currentError = ref('')
 const steps = ref([])
 const coverage = ref(null)
+const requirementCoverage = ref(null)
 const stepsError = ref('')
 const expanded = ref({})
 const planLoading = ref(false)
@@ -253,6 +254,7 @@ async function selectAssignment(itemOrId) {
     current.value = null
     steps.value = []
     coverage.value = null
+    requirementCoverage.value = null
   }
 }
 
@@ -263,10 +265,12 @@ async function loadSteps() {
     const data = await get(`${ENTRY_API}/assignments/${currentId.value}/steps`)
     steps.value = data.steps || []
     coverage.value = data.coverage || null
+    requirementCoverage.value = data.requirement_coverage || null
   } catch (err) {
     stepsError.value = describeError(err)
     steps.value = []
     coverage.value = null
+    requirementCoverage.value = null
   }
 }
 
@@ -279,6 +283,7 @@ async function runPlan() {
     const data = await post(`${ENTRY_API}/assignments/${currentId.value}/plan`, {})
     steps.value = data.steps || []
     coverage.value = data.coverage || null
+    requirementCoverage.value = data.requirement_coverage || null
     planWarnings.value = data.warnings || []
     expanded.value = {}
     if (!steps.value.some((s) => s.seq === draftStepSeq.value)) {
@@ -288,10 +293,12 @@ async function runPlan() {
       guideStepSeq.value = null
     }
     const webRefSteps = steps.value.filter((s) => (s.web_sources || []).length).length
+    const reqCov = requirementCoverage.value
     planNote.value =
-      `已拆解 ${steps.value.length} 步，覆盖 ${coverage.value?.covered ?? 0}/${
-        coverage.value?.total ?? 0
-      }` + (webRefSteps ? `；其中联网参考步骤 ${webRefSteps} 个` : '')
+      `已拆解 ${steps.value.length} 步；核心要求承接 ${reqCov?.covered ?? 0}/${reqCov?.total ?? 0}` +
+      (reqCov?.stale ? '（旧解析结果已失效，请重新提交作业）' : '') +
+      `；知识出处覆盖 ${coverage.value?.covered ?? 0}/${coverage.value?.total ?? 0}` +
+      (webRefSteps ? `；其中联网参考步骤 ${webRefSteps} 个` : '')
   } catch (err) {
     planError.value = describeError(err)
     planWarnings.value = []
@@ -556,6 +563,14 @@ onMounted(() => {
               <li v-for="(c, idx) in current.parsed.constraints" :key="'c' + idx">{{ c }}</li>
             </ul>
           </template>
+          <details v-if="(current.parsed?.reference || []).length" class="reference-box">
+            <summary class="muted small">
+              题目背景／规则参考 {{ current.parsed.reference.length }} 条（不参与步骤拆解）
+            </summary>
+            <ul class="req-list constraints">
+              <li v-for="(r, idx) in current.parsed.reference" :key="'r' + idx">{{ r }}</li>
+            </ul>
+          </details>
         </div>
         <p v-if="planError" class="alert">{{ planError }}</p>
         <p v-if="planNote" class="alert ok">{{ planNote }}</p>
@@ -564,13 +579,30 @@ onMounted(() => {
         </div>
         <p v-if="stepsError" class="alert">{{ stepsError }}</p>
         <div v-if="coverage" class="coverage">
+          <span
+            v-if="requirementCoverage"
+            class="badge"
+            :class="requirementCoverage.complete ? 'ok' : 'warn'"
+          >
+            核心要求承接：{{ requirementCoverage.covered }}/{{ requirementCoverage.total }}
+          </span>
+          <span
+            v-if="requirementCoverage && !requirementCoverage.complete"
+            class="muted small"
+          >
+            {{ requirementCoverage.stale ? '旧版计划已失效，请重新拆解步骤' :
+              `尚未承接的要求：${(requirementCoverage.missing || []).join('、') || '无'}` +
+              ((requirementCoverage.unexpected_steps || []).length
+                ? `；另有 ${requirementCoverage.unexpected_steps.length} 个无效／过期步骤（请重新拆解）`
+                : '') + '（不会计为完整计划）' }}
+          </span>
           <span class="badge" :class="coverage.missing && coverage.missing.length ? 'warn' : 'ok'">
-            覆盖自检：{{ coverage.covered }}/{{ coverage.total }}
+            知识出处覆盖：{{ coverage.covered }}/{{ coverage.total }}
           </span>
           <span v-if="coverage.missing && coverage.missing.length" class="muted small">
-            缺口步骤：{{ coverage.missing.join('、') }}（仅标记与提示，不自动补步；请补充学习或向老师确认）
+            暂无知识出处的步骤：{{ coverage.missing.join('、') }}（不表示作业要求未承接）
           </span>
-          <span v-else class="muted small">全部步骤已关联知识点出处</span>
+          <span v-else class="muted small">全部步骤已关联知识库／联网出处</span>
         </div>
         <p v-if="!steps.length && !stepsError" class="empty">
           尚未拆解步骤。点击「拆解步骤」生成步骤清单并关联知识库知识点。
@@ -820,6 +852,8 @@ p { font-size: 13px; line-height: 1.75; margin: 0 0 8px; }
 .switch-label.disabled { opacity: 0.55; cursor: not-allowed; }
 .warn-list { margin-bottom: 6px; }
 .parsed { margin-bottom: 10px; }
+.reference-box { margin: 4px 0 8px; }
+.reference-box summary { cursor: pointer; }
 .req-list { margin: 0 0 8px; padding-left: 18px; list-style: disc; font-size: 13px; line-height: 1.7; }
 .req-list.constraints { color: var(--c-text-2); }
 .coverage { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }

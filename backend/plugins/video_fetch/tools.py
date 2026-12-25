@@ -341,6 +341,38 @@ class UpdateSourceTool(Tool):
             return _failure(exc)
 
 
+class PrepareRetryTool(Tool):
+    spec = ToolSpec(
+        name="video_fetch_prepare_retry",
+        description=(
+            "【视频组内部】为失败来源的显式续跑做原子准备：归档旧错误并只回退失败阶段，"
+            "使下一次决策真正重新抓取/转写/分块/入库，而不是再次抛出旧错误。"
+        ),
+        schema={
+            "type": "object",
+            "properties": {"source_id": {"type": "string"}},
+            "required": ["source_id"],
+        },
+        timeout_ms=10000,
+        error_codes=_INTERNAL_ERRORS,
+        idempotent=True,
+    )
+
+    def run(self, ctx, **kwargs) -> ToolResult:
+        try:
+            data = repo.prepare_retry(str(kwargs.get("source_id") or ""))
+            stats = data.get("stats") or {}
+            return ToolResult.success(
+                data,
+                summary=(
+                    f"来源 {data['id']} 第 {stats.get('attempt', 1)} 次尝试："
+                    f"从 {stats.get('last_retry_phase', '当前')} 阶段重试"
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001
+            return _failure(exc)
+
+
 class DeleteSourceTool(Tool):
     spec = ToolSpec(
         name="video_fetch_delete_source",
@@ -487,6 +519,7 @@ TOOLS = [
     FindSourceByTaskTool(),
     ListSourcesTool(),
     UpdateSourceTool(),
+    PrepareRetryTool(),
     DeleteSourceTool(),
     SegmentsTool(),
     CommitBatchTool(),

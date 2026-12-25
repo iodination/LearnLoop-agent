@@ -18,8 +18,17 @@ load_dotenv(PROJECT_ROOT / "backend" / ".env")
 
 
 def llm_api_key() -> str:
-    """语言模型密钥。支持 DeepSeek / 通义 / OpenAI 等兼容服务。"""
-    return os.getenv("MKAP_LLM_API_KEY", "").strip()
+    """语言模型密钥。支持 DeepSeek / 通义 / OpenAI 等兼容服务。
+
+    兼容两种注入名：平台既有的 MKAP_LLM_API_KEY 优先，其次官方示例使用的
+    DEEPSEEK_API_KEY。两者都是进程环境变量（可由 backend/.env 载入），
+    绝不写入源码、日志或接口响应。
+    """
+    for name in ("MKAP_LLM_API_KEY", "DEEPSEEK_API_KEY"):
+        value = os.getenv(name, "").strip()
+        if value:
+            return value
+    return ""
 
 
 def embedding_api_key() -> str:

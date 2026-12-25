@@ -74,8 +74,9 @@ def check_models() -> tuple[bool, str]:
     if not primary and not fallback:
         return (
             False,
-            "未配置转写模型目录：请在设置页填写 video.whisper_dir 或 video.whisper_fallback_dir"
-            "（需为 faster-whisper / CTranslate2 模型目录，含 model.bin）",
+            "未选择转写模型：请在设置页 video.whisper_dir 选择已下载到本机的本地模型"
+            "（video.whisper_fallback_dir 可选；需为 faster-whisper / CTranslate2 模型目录，含 model.bin）。"
+            "项目不附带模型权重，也不会自动下载或自动选择；请先把模型下载到本机外部目录",
         )
     ok_primary = model_dir_ok(primary)
     ok_fallback = model_dir_ok(fallback)
@@ -196,7 +197,8 @@ def load_with_fallback(*, force_cpu: bool = False) -> ModelHandle:
     if not ordered:
         raise TranscribeError(
             "VIDEO_TRANSCRIBE_MODEL_MISSING",
-            "未配置转写模型目录：请在设置页填写 video.whisper_dir 或 video.whisper_fallback_dir",
+            "未选择转写模型：请在设置页 video.whisper_dir 选择已下载到本机的本地模型"
+            "（项目不附带模型权重、不自动下载或自动选择）",
         )
 
     errors: list[str] = []

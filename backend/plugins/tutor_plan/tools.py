@@ -9,6 +9,7 @@ from .service.errors import TutorPlanError
 _PLAN_ERRORS = [
     "TUTOR_PLAN_ASSIGNMENT_NOT_FOUND",
     "TUTOR_PLAN_STEP_NOT_FOUND",
+    "TUTOR_PLAN_REPARSE_REQUIRED",
     "TUTOR_PLAN_KB_UNAVAILABLE",
     "TUTOR_PLAN_WEB_SEARCH_FAILED",
     "TUTOR_PLAN_KB_EXPAND_FAILED",
@@ -47,11 +48,13 @@ class PlanStepsTool(Tool):
         try:
             data = planner.plan_steps(kwargs.get("assignment_id"))
             coverage = data["coverage"]
+            completeness = data.get("requirement_coverage") or {}
             return ToolResult.success(
                 data,
                 summary=(
-                    f"已拆 {coverage['total']} 步，知识点覆盖 "
-                    f"{coverage['covered']}/{coverage['total']}"
+                    f"已拆 {coverage['total']} 步；核心要求承接 "
+                    f"{completeness.get('covered', 0)}/{completeness.get('total', 0)}，"
+                    f"知识点出处覆盖 {coverage['covered']}/{coverage['total']}"
                     + (
                         f"，缺口步骤 {coverage['missing']}"
                         if coverage["missing"]
@@ -81,7 +84,19 @@ class GetStepsTool(Tool):
     def run(self, ctx, **kwargs) -> ToolResult:
         try:
             steps = store_service.list_steps(kwargs.get("assignment_id"))
-            return ToolResult.success({"steps": steps}, summary=f"共 {len(steps)} 个步骤")
+            try:
+                assignment = planner._load_assignment(kwargs.get("assignment_id"))
+                completeness = planner.requirement_coverage(assignment, steps)
+            except Exception:  # noqa: BLE001
+                # 读取步骤本身不依赖作业详情；状态计算失败不隐瞒已有步骤。
+                completeness = {
+                    "complete": False, "stale": True, "covered": 0, "total": 0,
+                    "missing": [], "items": [], "unexpected_steps": [], "truncated": False,
+                }
+            return ToolResult.success(
+                {"steps": steps, "requirement_coverage": completeness},
+                summary=f"共 {len(steps)} 个步骤",
+            )
         except Exception as exc:  # noqa: BLE001
             return _failure(exc)
 
@@ -125,8 +140,35 @@ class UncoveredStepsTool(Tool):
 
     def run(self, ctx, **kwargs) -> ToolResult:
         try:
-            steps = store_service.list_uncovered_steps()
-            return ToolResult.success({"steps": steps}, summary=f"未覆盖步骤 {len(steps)} 个")
+            raw_steps = store_service.list_uncovered_steps()
+            # 只有“当前解析结果的全部核心要求 == 库中步骤动作（按序）”才认为计划有效。
+            # 旧版解析器留下的目录/表头/规则噪声步骤、被截断的计划都不进入薄弱点。
+            validity: dict = {}
+            steps = []
+            for step in raw_steps:
+                aid = str(step.get("assignment_id") or "")
+                if aid not in validity:
+                    try:
+                        assignment = planner._load_assignment(aid)
+                        parsed = assignment.get("parsed") or {}
+                        expected = planner.select_actions(assignment)
+                        actual = [
+                            str(s.get("action") or "")
+                            for s in store_service.list_steps(aid)
+                        ]
+                        validity[aid] = bool(
+                            parsed.get("is_current")
+                            and parsed.get("needs_confirmation") is not True
+                            and expected
+                            and actual == expected
+                        )
+                    except Exception:  # noqa: BLE001
+                        validity[aid] = False
+                if validity[aid]:
+                    steps.append(step)
+            return ToolResult.success(
+                {"steps": steps}, summary=f"有效计划中未覆盖知识点的步骤 {len(steps)} 个"
+            )
         except Exception as exc:  # noqa: BLE001
             return _failure(exc)
 

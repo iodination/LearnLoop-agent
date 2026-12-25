@@ -2,7 +2,7 @@
 
 from core.host import SettingsContribution, SettingsGroup, get_setting
 
-from .service import whisper
+from .service import local_models, whisper
 
 
 def _check() -> list[dict]:
@@ -48,6 +48,19 @@ def _validate(patch: dict, merged: dict) -> list:
             "key": "video.compute",
             "message": "CPU 设备建议使用 int8 / int8_float16 / float32，float16 在部分 CPU 上不可用",
         })
+    for key, label in (
+        ("video.whisper_dir", "本地转写模型"),
+        ("video.whisper_fallback_dir", "兜底模型"),
+    ):
+        value = str(merged.get(key) or "").strip()
+        if value and not whisper.model_dir_ok(value):
+            problems.append({
+                "key": key,
+                "message": (
+                    f"{label}目录不可用：请选择已下载到本机的 faster-whisper 模型目录"
+                    "（须存在且含 model.bin）；项目不附带模型权重"
+                ),
+            })
     return problems
 
 
@@ -61,11 +74,15 @@ SETTINGS = SettingsContribution(
     fields={
         "video.whisper_dir": {
             "type": str, "path": "dir", "allow_empty": True,
-            "label": "本地转写模型目录",
+            "choices": local_models.available_local_models,
+            "empty_choice_label": "未选择（请先下载本地模型；不自动选择）",
+            "label": "本地转写模型（选择已下载到本机的 faster-whisper 模型）",
         },
         "video.whisper_fallback_dir": {
             "type": str, "path": "dir", "allow_empty": True,
-            "label": "兜底模型目录",
+            "choices": local_models.available_local_models,
+            "empty_choice_label": "不使用兜底模型",
+            "label": "兜底模型（可选，同样从已下载的本地模型中选择）",
         },
         "video.device": {
             "type": str, "choices": ["cuda", "cpu"], "label": "推理设备（cuda / cpu）",

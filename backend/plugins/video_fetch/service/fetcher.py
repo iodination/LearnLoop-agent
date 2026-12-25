@@ -11,11 +11,12 @@ import contextvars
 import os
 import shutil
 import subprocess
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from core.host import DomainError, file_path, save_upload, validate_outbound_url
+from core.host import (
+    DomainError, create_workdir, file_path, save_upload, validate_outbound_url,
+)
 
 # 单次内部落盘上限（下载音频通常远小于此；平台上传接口另有 storage.max_upload_mb）
 _DOWNLOAD_MAX_MB = 512
@@ -117,7 +118,16 @@ def download_url(url: str) -> dict:
                 "VIDEO_FETCH_FAILED", f"下载内容超过上限 {_DOWNLOAD_MAX_MB} MB，已停止下载"
             )
 
-    tmpdir = tempfile.mkdtemp(prefix="video_fetch_")
+    # 不用系统 TEMP / mkdtemp：测试沙箱可能拒写 mkdtemp 生成的目录。
+    # 工作目录固定在平台受控数据目录（可用 MKAP_VIDEO_WORK_DIR / MKAP_WORK_DIR 覆盖）。
+    try:
+        tmpdir = create_workdir("video", prefix="fetch-")
+    except OSError as exc:
+        raise FetchError(
+            "VIDEO_FETCH_FAILED",
+            "视频下载工作目录不可写："
+            f"{exc}；请检查平台数据目录权限，或把 MKAP_VIDEO_WORK_DIR 指向可写目录",
+        ) from exc
     options = {
         "paths": {"home": tmpdir},
         "outtmpl": "audio.%(ext)s",

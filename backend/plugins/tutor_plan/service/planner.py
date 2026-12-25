@@ -15,6 +15,7 @@ from .rules import (
     _short,
     normalize_hits,
     normalize_web_results,
+    requirement_coverage,
     select_actions,
     web_provenance,
 )
@@ -292,6 +293,12 @@ def _web_max_results() -> int:
 def plan_steps(assignment_id: str) -> dict:
     assignment = _load_assignment(assignment_id)
     aid = str(assignment.get("id") or assignment_id or "").strip()
+    parsed = assignment.get("parsed") or {}
+    if not parsed.get("is_current"):
+        raise TutorPlanError(
+            "TUTOR_PLAN_REPARSE_REQUIRED",
+            "该作业由旧版解析器生成且缺少可重放的原文，请重新提交作业要求后再拆解步骤",
+        )
     try:
         max_steps = int(get_setting("tutor.max_steps", 10) or 10)
     except (TypeError, ValueError):
@@ -302,6 +309,11 @@ def plan_steps(assignment_id: str) -> dict:
     web_max = _web_max_results()
 
     warnings: list[str] = []
+    if len(actions) > max(1, min(50, max_steps)):
+        warnings.append(
+            f"核心要求共 {len(actions)} 项，超过细化预算 {max_steps}；"
+            "为保证要求不被截断，已全部保留为核心步骤"
+        )
     steps: list[dict] = []
     web_rows: list[dict] = []
     for seq, action in enumerate(actions, start=1):
@@ -351,12 +363,16 @@ def plan_steps(assignment_id: str) -> dict:
         for s in steps
     ]
     missing = [s["seq"] for s in steps if not s["covered"]]
+    completeness = requirement_coverage(assignment, steps)
     return {
         "steps": public_steps,
+        # 兼容字段：表示每个步骤是否检索到知识出处，不代表作业要求完成度。
         "coverage": {
             "covered": len(steps) - len(missing),
             "total": len(steps),
             "missing": missing,
         },
+        # 新增：核心任务要求是否全部被步骤承接（不使用检索命中数充当分母）。
+        "requirement_coverage": completeness,
         "warnings": warnings,
     }

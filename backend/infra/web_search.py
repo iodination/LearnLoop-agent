@@ -180,7 +180,7 @@ def web_search(query: str, top_k: int | None = None) -> dict:
     if not key:
         raise DomainError(
             "WEB_SEARCH_UNAVAILABLE",
-            "未配置 MKAP_LLM_API_KEY，无法调用 DeepSeek 搜索接口",
+            "未配置 DEEPSEEK_API_KEY（或 MKAP_LLM_API_KEY），无法调用 DeepSeek 搜索接口",
         )
     if not cfg["base_url"]:
         raise DomainError(

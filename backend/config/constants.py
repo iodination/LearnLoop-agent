@@ -45,9 +45,10 @@ TASK_TRANSITIONS = {
     TASK_SUCCEEDED: set(),
 }
 
-# 崩溃恢复：中间态一律回退到稳定态，不假设任务可续跑
+# 崩溃恢复：上次进程留下的 RUNNING 已无执行者，标记为可人工续跑的 FAILED；
+# WAITING 是等待用户输入的稳定停留态，保持不变。
 CRASH_ROLLBACK = {
-    TASK_RUNNING: TASK_QUEUED,
+    TASK_RUNNING: TASK_FAILED,
     TASK_WAITING: TASK_WAITING,
 }
 

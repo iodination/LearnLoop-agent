@@ -115,7 +115,10 @@ def create_app(plugins_root: str | None = None, *, start_runner: bool = True) ->
     with app.app_context():
         rolled = state_mod.rollback_interrupted()
         if rolled:
-            app.logger.warning("崩溃恢复：%d 个中断任务已回退到排队态", len(rolled))
+            app.logger.warning(
+                "崩溃恢复：%d 个孤儿 RUNNING 任务已标记失败（ORPHAN_RUNNING），可人工续跑",
+                len(rolled),
+            )
 
     # ---- 6) 蓝图 ----
     blueprint_problems = register_blueprints(app)

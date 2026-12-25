@@ -91,6 +91,7 @@ CORE_ERRORS: dict[str, ErrorInfo] = {
     "TIMEOUT": ErrorInfo(CAT_INTERNAL, "处理超时，请稍后重试或缩小输入规模"),
     "INTERNAL": ErrorInfo(CAT_INTERNAL, "处理过程中出现未预期错误，请重试；若持续出现请查看后端日志"),
     "EXEC_ERROR": ErrorInfo(CAT_INTERNAL, "任务执行异常终止，可尝试续跑"),
+    "ORPHAN_RUNNING": ErrorInfo(CAT_INTERNAL, "任务执行进程中断，已停止并标记失败，可人工续跑"),
     "DECIDE_ERROR": ErrorInfo(CAT_INTERNAL, "决策源出错，任务无法继续"),
     "BUDGET": ErrorInfo(CAT_INTERNAL, "已达到回合或时长上限，成果已保留，可续跑"),
     # 运行期兜底：文件与依赖

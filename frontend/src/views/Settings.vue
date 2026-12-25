@@ -193,6 +193,15 @@ onMounted(load)
               v-model="draft[field.key]"
               class="input"
             >
+              <option v-if="field.allow_empty" value="">
+                {{ field.empty_choice_label || '未选择（留空）' }}
+              </option>
+              <option
+                v-if="draft[field.key] && !field.choices.includes(draft[field.key])"
+                :value="draft[field.key]"
+              >
+                {{ draft[field.key] }}（当前已保存，未在本机可用列表中）
+              </option>
               <option v-for="choice in field.choices" :key="choice" :value="choice">{{ choice }}</option>
             </select>
 
@@ -216,6 +225,12 @@ onMounted(load)
             <p v-if="problemByKey[field.key]" class="problem">{{ problemByKey[field.key] }}</p>
             <p v-else-if="field.min !== null && field.max !== null" class="muted small range">
               取值范围 {{ field.min }} ~ {{ field.max }}
+            </p>
+            <p v-else-if="field.empty_choice_label" class="muted small range">
+              仅列出本机已下载且含 model.bin 的本地模型；不会自动选择、下载或上传权重。
+              <span v-if="!field.choices || !field.choices.length">
+                当前未发现候选，可直接填写已下载到本机的外部模型目录。
+              </span>
             </p>
           </div>
         </div>

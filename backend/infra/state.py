@@ -74,10 +74,13 @@ def transition(
 
 
 def rollback_interrupted() -> list[str]:
-    """启动时崩溃恢复扫描。
+    """启动时孤儿任务恢复扫描。
 
-    中间态一律回退到上一个稳定态，**不假设任务能续跑**。
-    返回被回退的任务标识列表，供启动日志使用。
+    启动时还处于 RUNNING 的任务已没有执行者（单进程 runner 尚未启动），是孤儿任务：
+    先标记为 FAILED/ORPHAN_RUNNING 并写入 finished_at，之后可由用户通过 `/resume`
+    显式续跑。不能只改回 QUEUED：队列在重启后为空，QUEUED 任务不会再自动执行，
+    且 `/resume` 对 QUEUED 只做幂等返回，会永久卡住。WAITING 是等待人工输入的
+    稳定状态，保持不变。返回本次标记失败的任务标识列表，供启动日志使用。
     """
     rolled: list[str] = []
     try:
@@ -89,7 +92,9 @@ def rollback_interrupted() -> list[str]:
             if not target or target == task.state:
                 continue
             task.state = target
-            task.started_at = None
+            if target == constants.TASK_FAILED:
+                task.error_code = "ORPHAN_RUNNING"
+                task.finished_at = utcnow()
             rolled.append(task.id)
         if rolled:
             db.session.commit()

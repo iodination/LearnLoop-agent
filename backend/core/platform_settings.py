@@ -42,7 +42,21 @@ def _on_change(changed: dict) -> list[str]:
 def _validate_model(_patch: dict, merged: dict) -> list[dict]:
     """SEC-02：模型服务地址会承载 API Key，拒绝 http 与不在白名单的主机。"""
     problem = net_guard.provider_base_url_problem(str(merged.get("model.llm_base_url") or ""))
-    return [{"key": "model.llm_base_url", "message": problem}] if problem else []
+    problems = [{"key": "model.llm_base_url", "message": problem}] if problem else []
+    try:
+        initial = int(merged.get("model.generation_max_tokens"))
+        retry = int(merged.get("model.generation_retry_max_tokens"))
+    except (TypeError, ValueError):
+        return problems + [{
+            "key": "model.generation_max_tokens",
+            "message": "生成预算必须是整数 tokens",
+        }]
+    if retry < initial:
+        problems.append({
+            "key": "model.generation_retry_max_tokens",
+            "message": "截断重试预算不能小于初始生成预算",
+        })
+    return problems
 
 
 def _validate_search(_patch: dict, merged: dict) -> list[dict]:
@@ -63,17 +77,27 @@ MODEL_SETTINGS = SettingsContribution(
     ),
     fields={
         "model.llm_base_url": {
-            "type": str, "pattern": r"^https?://", "label": "模型服务地址（含 /v1）",
+            "type": str, "pattern": r"^https?://", "label": "模型服务地址（官方示例 https://api.deepseek.com）",
         },
         "model.llm_model": {"type": str, "min_len": 1, "label": "对话模型名"},
         "model.multimodal_model": {
             "type": str, "allow_empty": True, "label": "多模态模型名（留空表示未配置）",
         },
+        "model.generation_max_tokens": {
+            "type": int, "min": 256, "max": 32768,
+            "label": "单次生成预算（tokens，含思考过程）",
+        },
+        "model.generation_retry_max_tokens": {
+            "type": int, "min": 512, "max": 65536,
+            "label": "截断重试预算（tokens，须不小于初始预算）",
+        },
     },
     defaults={
-        "model.llm_base_url": "https://api.deepseek.com/v1",
-        "model.llm_model": "deepseek-chat",
+        "model.llm_base_url": "https://api.deepseek.com",
+        "model.llm_model": "deepseek-flash",
         "model.multimodal_model": "",
+        "model.generation_max_tokens": 4096,
+        "model.generation_retry_max_tokens": 8192,
     },
     validate=_validate_model,
     on_change=_on_change,

@@ -28,8 +28,9 @@ def parse_assignment(raw_input="", raw_kind="text", file_id=None) -> dict:
     if kind == "text":
         if not raw.strip():
             raise TutorParseError("TUTOR_PARSE_EMPTY_INPUT", "作业要求不能为空")
-        items, constraints = parser_service.parse_text_content(raw)
-        title = parser_service.derive_title(items, raw)
+        analysis = parser_service.analyze_text(raw)
+        items, constraints = analysis["items"], analysis["constraints"]
+        title = parser_service.derive_title(items, raw, analysis.get("title_hint", ""))
         stored_raw = raw.strip()
     elif kind == "doc":
         if not fid:
@@ -43,8 +44,9 @@ def parse_assignment(raw_input="", raw_kind="text", file_id=None) -> dict:
             raise
         except Exception as exc:  # noqa: BLE001
             raise TutorParseError("TUTOR_PARSE_FAILED", f"{type(exc).__name__}: {exc}") from exc
-        items, constraints = parser_service.parse_text_content(text)
-        title = parser_service.derive_title(items, text) or fid
+        analysis = parser_service.analyze_text(text)
+        items, constraints = analysis["items"], analysis["constraints"]
+        title = parser_service.derive_title(items, text, analysis.get("title_hint", "")) or fid
         stored_raw = raw.strip()
     else:  # image
         model = str(get_setting("tutor.multimodal_model", "") or "").strip()
@@ -61,6 +63,23 @@ def parse_assignment(raw_input="", raw_kind="text", file_id=None) -> dict:
         items, constraints = parser_service.parse_image_file(path, model, raw)
         title = parser_service.derive_title(items, raw) or fid
         stored_raw = raw.strip()
+        analysis = {
+            "items": items,
+            "constraints": constraints,
+            "requirements": (
+                [
+                    {"id": f"R{i}", "kind": "deliverable", "text": text, "section": "截图"}
+                    for i, text in enumerate(items, 1)
+                ]
+                + [
+                    {"id": f"C{i}", "kind": "constraint", "text": text, "section": "截图"}
+                    for i, text in enumerate(constraints, 1)
+                ]
+            ),
+            "reference": [],
+            "parser_version": parser_service.PARSER_VERSION,
+            "needs_confirmation": False,
+        }
 
     try:
         assignment_id = store.create_assignment(
@@ -70,6 +89,7 @@ def parse_assignment(raw_input="", raw_kind="text", file_id=None) -> dict:
             items=items,
             constraints=constraints,
             assist_level=_resolve_level(),
+            analysis=analysis,
         )
     except TutorParseError:
         raise

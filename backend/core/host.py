@@ -51,6 +51,8 @@ __all__ = [
     "publish_event", "get_logger",
     # 文件与任务（平台基础能力）
     "save_upload", "file_path", "delete_upload", "create_task",
+    # 受控工作目录（放临时中间产物，不依赖系统 TEMP）
+    "work_dir", "create_workdir",
     # 模型
     "llm_chat", "llm_available",
     # 联网搜索
@@ -231,7 +233,7 @@ def llm_chat(messages: list, tools: list | None = None, **kwargs):
     from infra.llm import gateway
 
     if not llm_available():
-        raise DomainError("PROVIDER_UNREACHABLE", "未配置 MKAP_LLM_API_KEY")
+        raise DomainError("PROVIDER_UNREACHABLE", "未配置模型密钥：请在 backend/.env 设置 DEEPSEEK_API_KEY（兼容 MKAP_LLM_API_KEY）")
     try:
         return gateway().chat(messages, tools=tools, **kwargs)
     except DomainError:
@@ -330,6 +332,24 @@ def delete_upload(file_id: str) -> bool:
     from core import files as file_store
 
     return file_store.delete_upload(file_id)
+
+
+def work_dir(scope: str = "video") -> str:
+    """返回并确保存在平台受控的工作根目录（默认 MKAP_DATA_DIR/work/<scope>）。
+
+    可用 MKAP_<SCOPE>_WORK_DIR 单独覆盖某能力目录，或用 MKAP_WORK_DIR 覆盖共享根。
+    插件用 create_workdir 创建每次执行独立的子目录。
+    """
+    from core.workdirs import work_root
+
+    return str(work_root(scope))
+
+
+def create_workdir(scope: str = "video", prefix: str = "work-") -> str:
+    """在受控工作根下创建唯一子目录并返回绝对路径；不可写时抛 OSError。"""
+    from core.workdirs import create_workdir as _create_workdir
+
+    return _create_workdir(scope, prefix=prefix)
 
 
 def create_task(task_type: str, params: dict | None = None) -> str:

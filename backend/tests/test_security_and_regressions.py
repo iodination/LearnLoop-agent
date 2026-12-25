@@ -84,9 +84,9 @@ def test_provider_base_url_must_be_allowlisted_https(app):
     _, problems, _ = settings_reg.apply_patch({"search.base_url": "https://evil.example"})
     assert any(item["key"] == "search.base_url" for item in problems)
     # 被拒绝后设置没有被改写
-    assert settings_reg.values()["model.llm_base_url"] == "https://api.deepseek.com/v1"
+    assert settings_reg.values()["model.llm_base_url"] == "https://api.deepseek.com"
     # 不修改地址的其他合法设置照常保存
-    _, problems, _ = settings_reg.apply_patch({"model.llm_model": "deepseek-chat"})
+    _, problems, _ = settings_reg.apply_patch({"model.llm_model": "deepseek-flash"})
     assert problems == []
 
 

@@ -8,8 +8,9 @@ ERRORS = {
     ),
     "VIDEO_TRANSCRIBE_MODEL_MISSING": ErrorInfo(
         CAT_CAPABILITY,
-        "本地转写模型不可用：请在设置页配置 video.whisper_dir / video.whisper_fallback_dir，"
-        "并确认目录内是 faster-whisper（CTranslate2）模型",
+        "本地转写模型不可用：请在设置页选择已下载到本机的 faster-whisper（CTranslate2）模型"
+        "（video.whisper_dir，兜底 video.whisper_fallback_dir 可选），并确认目录内含 model.bin；"
+        "项目不附带模型权重、不自动下载",
     ),
     "VIDEO_TRANSCRIBE_DEPENDENCY_MISSING": ErrorInfo(
         CAT_CAPABILITY, "缺少转写运行依赖：请安装 faster-whisper / ffmpeg"

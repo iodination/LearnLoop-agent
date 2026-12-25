@@ -11,6 +11,22 @@
 >
 > **示例插件已移至参考分支**：原 9 个示例/演示插件（`demo.*`）已从 `main` 移除，完整内容保留在 `reference/1.0.0-dev`（1.0.0 开发参考分支，基线提交 `19da266`）。`main` 仅包含 W1–W6 的 21 个核心插件。
 
+## ⚠️ 已知问题警告：知识库问答可能误判“无覆盖”（DEF-07，暂未修复）
+
+> **使用知识库问答（`POST /api/plugins/kb.entry/ask` 或 `kb_ask`）前请阅读本节。**
+>
+> 在当前版本中，知识库问答可能把**实际可以回答**的问题错误地返回为 `covered=false`（“知识库暂无覆盖”）。这通常发生在使用者用自然中文意译术语提问、而课件原文主要使用英文术语时：即使检索上下文已经包含答案，模型仍可能判断资料不足。
+>
+> 第四轮测试实测：提问“根据课件，边界值分析的五值法取哪五个值？”时，平台两次均返回无覆盖；但本次检索的前 5 条命中中实际包含课件 07 第 9 页，原文完整列出了 `Min:0`、`Min+:1`、`Nom:56`、`Max-:99`、`Max:100`。改用课件原文术语（`Normal Boundary Values` / `Example1` / `Min、Min+、Nom、Max-、Max`）提问后，同一模型可以正确回答并引用该页。
+>
+> **该问题尚未修复（不属于“资料未入库”或“密钥未配置”）。在修复前，请使用者务必自行检查，不要仅凭“知识库暂无覆盖”就认定没有相关内容：**
+>
+> 1. 查看本次问答的检索命中或直接使用知识库检索/资料预览，人工核对原文是否已经包含答案；
+> 2. 若为自然中文问法被拒答，改用课件中出现的英文术语、示例名称或具体数值重新提问；
+> 3. 对问答结论自行复核引用出处；无法确认时，以检索到的原始课件内容为准。
+>
+> 其他类似的“中文意译术语与英文课件表述不一致、正确页面排名靠后”的问题也可能受到影响。本警告仅说明 DEF-07；使用问答时仍应遵守知识库问答的无覆盖提示与引用核对要求。
+
 ---
 
 ## 核心插件（W1–W6）
@@ -70,8 +86,11 @@ W1–W6 均为 `main` 的核心插件，随主干 `main` 提供。各组由入�
 | DELETE | `/sources/<id>` | 删除本插件来源与段落记录（任务排队/执行中返回 409；不删已入库知识条目） |
 
 **工具**：`video_fetch`、`video_transcribe`（`video_chunk` 为组内工具）；**任务类型**：`video_ingest`（抓取 → 转写 → 分块 → `kb_ingest_chunks`）。
-**额外依赖**：`yt-dlp`、`faster-whisper`，系统 `ffmpeg` / `ffprobe`；本地 Whisper 模型目录（设置项 `video.whisper_dir` / `video.whisper_fallback_dir`）。未安装依赖或未配置模型目录时插件仍可加载，但对应健康项报不可用，相关工具/任务返回可读错误，不影响平台与知识库基础功能。
-**启用方式**：`pip install yt-dlp faster-whisper`，在设置页填写 `video.whisper_dir`（faster-whisper/CTranslate2 本地模型目录，含 `model.bin`）与 `video.whisper_fallback_dir`，随后在「视频知识化」页面提交链接或本地文件。详细契约见 `backend/plugins/video_fetch/README.md`、`backend/plugins/video_transcribe/README.md`、`backend/plugins/video_entry/README.md`。
+**额外依赖**：`yt-dlp`、`faster-whisper`，系统 `ffmpeg` / `ffprobe`；本地 Whisper 模型目录（设置项 `video.whisper_dir` / `video.whisper_fallback_dir`）。未安装依赖或未选择模型目录时插件仍可加载，但对应健康项报不可用，相关工具/任务返回可读错误，不影响平台与知识库基础功能。
+**启用方式**：`pip install yt-dlp faster-whisper`，先把 faster-whisper/CTranslate2 格式的模型下载到本机项目外部的目录，再在设置页「视频知识化」的 **本地转写模型** 下拉中选择（兜底模型可选，同样来自已下载的本地模型），随后在「视频知识化」页面提交链接或本地文件。详细契约见 `backend/plugins/video_fetch/README.md`、`backend/plugins/video_transcribe/README.md`、`backend/plugins/video_entry/README.md`。
+**本地转写模型外置（不随项目分发）**：本项目只提供模型格式说明、目录发现与保存/健康校验，**不会在安装包、压缩包、前端静态资源或 Git 仓库中附带任何模型权重，也不会自动下载模型或替用户选中默认模型**；未选择前 `video.whisper_dir` 为空，健康项提示先下载再选择。设置页下拉实时只读扫描本机已下载的模型目录（根目录的直接子目录本身须含 `model.bin`）：可用环境变量 `MKAP_VIDEO_MODEL_DIRS`（多个目录用系统路径分隔符分隔）指定自定义模型仓库；程序同时查看当前已保存目录及其父目录，以及常见外部目录 `D:\Models`（Windows）、用户主目录下 `Models` / `models`。把已下载的模型目录放入任一扫描根（或设置该环境变量）后刷新/重新打开设置页，即可在「本地转写模型」中自行选择；列表只展示既有目录，不会复制或上传模型文件。保存时校验目录存在且含 `model.bin`，无效目录整体拒绝；模型权重不进入本仓库或构建产物。
+**用户须自行选择合适模型**：这是使用视频转写的质量前提。中文技术课程建议在 GPU 环境优先评估多语种 `large-v3`（质量优先）或 `large-v3-turbo`（速度优先），CPU 环境建议至少 `medium` 级或性能可承受的 `large-v3-turbo` 低精度版本；`tiny`／`base` 及只支持英语的蒸馏模型不建议用于本课程最终入库转写。请同时选择与设备匹配的 `video.compute`（CUDA：`float16`／`int8_float16`；CPU：`int8`／`int8_float16`）。模型选择不替代质量门禁；换模型后请用小样本检查术语、繁简一致性、置信度与结尾完整性，不合格时更换更合适模型并重新转写，不达标内容不得入库。详细说明与除换模型外的解码提示、音频预处理、领域质量门禁、句子边界分块、低质隔离重转写与检索证据门槛见 [video.transcribe README](backend/plugins/video_transcribe/README.md)。
+**临时工作目录**：抓取下载与转写切片的中间文件统一放平台受控目录（默认 `MKAP_DATA_DIR/work/video`），不依赖系统 TEMP 或 `tempfile.mkdtemp`。如默认目录不可写，可把环境变量 `MKAP_VIDEO_WORK_DIR` 指向服务进程可写的目录；`MKAP_WORK_DIR` 可为所有使用该能力的工作域指定共享工作根。
 
 ### W4 · 作业辅导（组 `tutor`）
 
@@ -187,7 +206,8 @@ npm run dev                        # http://127.0.0.1:5173
 | 设置页 | 含平台五组（模型服务 / 预算与上限 / 运行日志 / 文件存储 / 联网搜索）与核心插件六组（`kb` / `ingest` / `video` / `tutor` / `review` / `insight`）；不再有 demo 设置项 |
 | 平台总览页 | 21 个插件状态均为 `enabled`；有前端路由的插件显示「打开页面 →」入口 |
 
-> 涉及模型调用的能力（`llm_chat`）须在 `backend/.env` 中配置 `MKAP_LLM_API_KEY`。
+> 涉及模型调用的能力（`llm_chat`）须在 `backend/.env` 中配置 `DEEPSEEK_API_KEY`（官方示例变量名；平台仍兼容旧的 `MKAP_LLM_API_KEY`，两者都有时旧变量名优先）。默认按官方示例接入：服务地址 `https://api.deepseek.com`（不带 `/v1`）、模型 `deepseek-flash`，并在网关中对 `deepseek-flash` 附带 `reasoning_effort="high"` 与 `extra_body={"thinking":{"type":"enabled"}}`。`deepseek-flash` 是思考模型，推理 token 也计入 `max_tokens`；连通性自检已为正文预留足够预算并拒绝把「HTTP 200 但 content 为空」误报为成功。
+> 生成预算可在设置页「模型服务」中由用户调整：`model.generation_max_tokens` 为单次生成预算（默认 4096，范围 256–32768），`model.generation_retry_max_tokens` 为截断重试预算（默认 8192，范围 512–65536，且不得小于初始预算）。两项同时约束 L2～L4 指导与知识库问答的结构化生成；截断重试只提高预算一次，不会把半截内容当成功。
 > 未配置不影响启动：知识库浏览/设置/统计等不依赖模型的功能仍可用，涉及模型的功能会返回可读错误并提示配置。
 
 ---

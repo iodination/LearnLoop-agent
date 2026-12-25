@@ -132,3 +132,14 @@ def test_merge_stats_and_ratios():
     report = quality.finalize_report(merged)
     assert report["verdict"] == quality.VERDICT_FAILED
     assert math.isclose(report["duplicate_ratio"], 0.25)
+
+
+def test_merge_stats_preserves_retry_metadata():
+    base = quality.empty_stats()
+    base.update({"attempt": 2, "retry_count": 1, "failure_history": [{"attempt": 1}]})
+    batch = quality.empty_stats()
+    batch.update({"total_segments": 1, "kept_segments": 1})
+    merged = quality.merge_stats(base, batch)
+    assert merged["attempt"] == 2 and merged["retry_count"] == 1
+    assert merged["failure_history"] == [{"attempt": 1}]
+    assert merged["total_segments"] == 1

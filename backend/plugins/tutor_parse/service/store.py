@@ -7,6 +7,7 @@ from sqlalchemy import inspect, text
 
 from ..models import TutorAssignment
 from .errors import TutorParseError
+from .parser import PARSER_VERSION, analyze_text, derive_title
 
 _LEVELS = ("L1", "L2", "L3", "L4")
 _TABLE = "plg_tutor_parse_assignment"
@@ -49,17 +50,78 @@ def _decode_parsed(raw: str) -> dict:
         data = {}
     items = data.get("items") if isinstance(data.get("items"), list) else []
     constraints = data.get("constraints") if isinstance(data.get("constraints"), list) else []
-    return {
+    parsed = {
         "items": [str(x) for x in items if str(x).strip()],
         "constraints": [str(x) for x in constraints if str(x).strip()],
+    }
+    requirements = data.get("requirements") if isinstance(data.get("requirements"), list) else []
+    parsed["requirements"] = [
+        {
+            "id": str(r.get("id") or ""),
+            "kind": str(r.get("kind") or ""),
+            "text": str(r.get("text") or ""),
+            "section": str(r.get("section") or ""),
+        }
+        for r in requirements
+        if isinstance(r, dict) and str(r.get("text") or "").strip()
+    ]
+    reference = data.get("reference") if isinstance(data.get("reference"), list) else []
+    parsed["reference"] = [str(x) for x in reference if str(x).strip()]
+    try:
+        version = int(data.get("parser_version") or 0)
+    except (TypeError, ValueError):
+        version = 0
+    parsed["parser_version"] = version
+    parsed["is_current"] = version >= PARSER_VERSION
+    parsed["needs_confirmation"] = bool(data.get("needs_confirmation"))
+    return parsed
+
+
+def _parsed_payload(analysis: dict) -> dict:
+    """把解析结果规整成可持久化的 JSON（不丢结构化要求与参考资料）。"""
+    items = [str(x) for x in (analysis.get("items") or []) if str(x).strip()]
+    constraints = [str(x) for x in (analysis.get("constraints") or []) if str(x).strip()]
+    requirements = []
+    for record in analysis.get("requirements") or []:
+        if not isinstance(record, dict) or not str(record.get("text") or "").strip():
+            continue
+        requirements.append({
+            "id": str(record.get("id") or ""),
+            "kind": str(record.get("kind") or "deliverable"),
+            "text": str(record.get("text") or ""),
+            "section": str(record.get("section") or ""),
+        })
+    reference = [str(x) for x in (analysis.get("reference") or []) if str(x).strip()]
+    return {
+        "items": items,
+        "constraints": constraints,
+        "requirements": requirements,
+        "reference": reference,
+        "parser_version": int(analysis.get("parser_version") or PARSER_VERSION),
+        "needs_confirmation": bool(analysis.get("needs_confirmation")),
     }
 
 
 def serialize_assignment(row: TutorAssignment) -> dict:
     parsed = _decode_parsed(row.parsed)
+    title = row.title
+    # 旧版解析结果可能把目录/表头当成要求。文本原文仍在：读取时用当前解析器重放，
+    # 只在内存中返回清洗后的结果（不改写历史记录）；没有原文的旧文档记录标为陈旧，
+    # 由规划/薄弱点链路拒绝使用，避免继续污染下游。
+    if not parsed["is_current"] and row.raw_kind == "text" and str(row.raw_input or "").strip():
+        try:
+            analysis = analyze_text(row.raw_input)
+            parsed = _decode_parsed(json.dumps(
+                _parsed_payload(analysis), ensure_ascii=False
+            ))
+            title = derive_title(
+                parsed["items"], row.raw_input, analysis.get("title_hint", "")
+            ) or title
+        except Exception:  # noqa: BLE001
+            pass
     return {
         "id": row.id,
-        "title": row.title,
+        "title": title,
         "raw_input": row.raw_input,
         "raw_kind": row.raw_kind,
         "parsed": parsed,
@@ -78,6 +140,7 @@ def create_assignment(
     items: list,
     constraints: list,
     assist_level: str = "L1",
+    analysis: dict | None = None,
 ) -> str:
     _ensure_columns()
     now = utcnow()
@@ -88,7 +151,15 @@ def create_assignment(
         raw_input=str(raw_input or ""),
         raw_kind=str(raw_kind or "text"),
         parsed=json.dumps(
-            {"items": [str(x) for x in items], "constraints": [str(x) for x in constraints]},
+            _parsed_payload(
+                analysis
+                if isinstance(analysis, dict)
+                else {
+                    "items": items,
+                    "constraints": constraints,
+                    "parser_version": 0,
+                }
+            ),
             ensure_ascii=False,
         ),
         assist_level=level,

@@ -15,6 +15,7 @@ import threading
 from config import constants
 from infra import state as state_mod
 from infra.bus import bus
+from infra.models import db
 
 log = logging.getLogger(__name__)
 
@@ -122,9 +123,34 @@ class TaskRunner:
 
         except Exception as exc:  # noqa: BLE001
             log.exception("execute error")
-            state_mod.transition(task_id, constants.TASK_FAILED, error_code="EXEC_ERROR")
+            # 任意持久化异常（例如约束冲突）都会让 session 进入 PendingRollback 状态；
+            # 必须先回滚失效事务，再尝试把任务从 RUNNING 收敛到 FAILED，否则回退本身也会失败。
+            try:
+                db.session.rollback()
+            except Exception:  # noqa: BLE001
+                log.exception("execute error 后回滚 session 失败 task=%s", task_id)
+            final_state = None
+            try:
+                ok, msg = state_mod.transition(
+                    task_id, constants.TASK_FAILED, error_code="EXEC_ERROR"
+                )
+                if not ok:
+                    log.error("执行异常后任务状态回退失败 task=%s: %s", task_id, msg)
+                else:
+                    final_state = constants.TASK_FAILED
+            except Exception:  # noqa: BLE001
+                log.exception("执行异常后任务状态回退异常 task=%s", task_id)
+                try:
+                    db.session.rollback()
+                except Exception:  # noqa: BLE001
+                    log.exception("状态回退异常后再次回滚失败 task=%s", task_id)
+            if final_state is None:
+                try:
+                    final_state = state_mod.get_state(task_id)
+                except Exception:  # noqa: BLE001
+                    log.exception("读取异常任务最终状态失败 task=%s", task_id)
             bus.publish(task_id, "done", {
-                "state": constants.TASK_FAILED,
+                "state": final_state or "UNKNOWN",
                 "error": str(exc),
             })
         finally:

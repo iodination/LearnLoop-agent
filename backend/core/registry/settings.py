@@ -93,8 +93,10 @@ def validate(contribution: SettingsContribution, *, plugin_id: str,
             problems.append(f"字段 {field_key} 的 type 必须是 str/int/float/bool")
         if not rule.get("label"):
             problems.append(f"字段 {field_key} 必须有 label")
-        if "choices" in rule and not isinstance(rule["choices"], (list, tuple)):
-            problems.append(f"字段 {field_key} 的 choices 必须是列表")
+        if "choices" in rule and not (
+            isinstance(rule["choices"], (list, tuple)) or callable(rule["choices"])
+        ):
+            problems.append(f"字段 {field_key} 的 choices 必须是列表或可调用对象")
         for bound in ("min", "max"):
             if bound in rule and not isinstance(rule[bound], (int, float)):
                 problems.append(f"字段 {field_key} 的 {bound} 必须是数字")
@@ -136,6 +138,23 @@ def field_rules() -> dict[str, dict]:
     return merged
 
 
+def _resolve_choices(rule: dict):
+    """静态 choices 原样返回；choices 为无参函数时实时求值（用于本机模型等动态选项）。
+
+    动态求值失败只让选项为空，不能拖垮整份设置快照；真正保存时仍会重新求值校验。
+    """
+    choices = rule.get("choices")
+    if callable(choices):
+        try:
+            choices = choices()
+        except Exception:  # noqa: BLE001
+            log.exception("设置字段动态选项求值失败")
+            return []
+    if not isinstance(choices, (list, tuple)):
+        return choices
+    return list(choices)
+
+
 def editable_fields() -> list[dict]:
     """可编辑项清单（前端渲染表单的唯一来源）。"""
     out: list[dict] = []
@@ -145,7 +164,8 @@ def editable_fields() -> list[dict]:
                 "key": key,
                 "label": rule.get("label", key),
                 "type": rule["type"].__name__,
-                "choices": rule.get("choices"),
+                "choices": _resolve_choices(rule),
+                "empty_choice_label": rule.get("empty_choice_label", ""),
                 "min": rule.get("min"),
                 "max": rule.get("max"),
                 "allow_empty": bool(rule.get("allow_empty")),
@@ -283,8 +303,9 @@ def _check_rule(key: str, rule: dict, value):
                 return f"不是目录：{value}"
         if rule.get("path") == "file" and value and not Path(value).is_file():
             return f"文件不存在：{value}"
-        choices = rule.get("choices")
-        if choices and value not in choices:
+        choices = _resolve_choices(rule)
+        # 可留空的枚举允许清空为 ""（例如用户取消已选本地模型，回到未选择）
+        if choices and value not in choices and not (not value and rule.get("allow_empty")):
             return f"只能取 {list(choices)} 之一"
 
     if expected in (int, float):
@@ -412,24 +433,35 @@ def check_connectivity(*, verify_llm: bool = True) -> dict:
     # ---- 2) 云端模型：真实发一次最小请求 ----
     if verify_llm:
         if not secrets.configured().get("llm_api_key"):
-            items.append({
-                "name": "云端模型",
-                "ok": False,
-                "detail": "未配置密钥：在 backend/.env 填写 MKAP_LLM_API_KEY 后重启后端",
-                "owner": "(platform)",
-            })
+                items.append({
+                    "name": "云端模型",
+                    "ok": False,
+                    "detail": "未配置密钥：在 backend/.env 填写 DEEPSEEK_API_KEY（或 MKAP_LLM_API_KEY）后重启后端",
+                    "owner": "(platform)",
+                })
         else:
             try:
                 from infra.llm import gateway
 
                 result = gateway().chat(
-                    [{"role": "user", "content": "只回复两个字：通了"}], max_tokens=16,
+                    [{"role": "user", "content": "只回复两个字：通了"}],
+                    # deepseek-flash 是思考模型：推理 token 也计入 max_tokens，
+                    # 16 会被推理耗尽而返回空 content；给正文留足预算。
+                    max_tokens=512,
                 )
                 text = (getattr(result.get("message"), "content", "") or "").strip()
+                if not text:
+                    raise RuntimeError(
+                        f"模型已响应但正文为空（finish_reason={result.get('finish_reason')}，"
+                        f"推理 token={result.get('reasoning_tokens', 0)}）；请增大 max_tokens 后重试"
+                    )
                 items.append({
                     "name": "云端模型",
                     "ok": True,
-                    "detail": f"已连通，返回「{text[:12]}」，消耗 {result.get('total_tokens', 0)} tokens",
+                    "detail": (
+                        f"已连通，返回「{text[:12]}」，消耗 {result.get('total_tokens', 0)} tokens"
+                        f"（其中推理 {result.get('reasoning_tokens', 0)} tokens）"
+                    ),
                     "owner": "(platform)",
                 })
             except Exception as exc:  # noqa: BLE001
@@ -438,7 +470,8 @@ def check_connectivity(*, verify_llm: bool = True) -> dict:
                     "ok": False,
                     "detail": (
                         f"调用失败：{type(exc).__name__}: {str(exc)[:120]}。"
-                        "排查顺序：密钥是否完整填写 → 账户余额 → 地址结尾是否为 /v1 → 模型名是否存在"
+                        "排查顺序：密钥是否完整填写 → 账户余额 → 服务地址是否为 https://api.deepseek.com"
+                        " → 模型名是否为 deepseek-flash"
                     ),
                     "owner": "(platform)",
                 })

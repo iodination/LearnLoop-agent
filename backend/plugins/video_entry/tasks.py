@@ -153,6 +153,12 @@ class VideoIngestDecider:
         source_id = source["id"]
         last = ctx.observations[-1] if ctx.observations else None
 
+        # 0) 显式续跑一个 failed 任务：本轮是新的尝试，先归档旧错误并只回退失败阶段。
+        #    同一轮执行内上一次工具失败时 observations 非空，仍走下面的快速失败分支，
+        #    不会自动循环重试；只有 /resume 重新入队后的全新上下文才会走到这里。
+        if last is None and source.get("state") == "failed":
+            source = self._must_tool("video_fetch_prepare_retry", source_id=source_id)
+
         # 1) 上一步工具失败：工具失败不会终止平台任务，由决策源显式判定失败
         if last is not None and not last.ok:
             code, detail = _split_brief(last.brief)

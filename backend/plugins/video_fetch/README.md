@@ -31,7 +31,10 @@
 ## 已知限制
 
 - 下载/登记会先校验时长，超过上限返回 `VIDEO_FETCH_TOO_LONG`。
-- 临时下载目录使用 ASCII 临时路径，产物通过 Host API `save_upload` 存入平台文件存储。
+- 临时下载目录由 Host API `create_workdir("video")` 创建在平台受控工作目录（默认
+  `MKAP_DATA_DIR/work/video`，不依赖系统 TEMP / `tempfile.mkdtemp`）；可用环境变量
+  `MKAP_VIDEO_WORK_DIR` 指定专用可写目录，或 `MKAP_WORK_DIR` 指定共享工作根。
+  每次抓取使用独立随机子目录并在结束/失败时清理；产物通过 Host API `save_upload` 存入平台文件存储。
 - 删除来源只删本插件两张表的记录，不删除平台上传文件、不删除已入库知识条目。
 - 本地文件经平台 `POST /api/files` 上传；平台默认 50MB 上限可在设置中调高。
 - 抓取内容仅用于本地学习，不提供二次分发能力。

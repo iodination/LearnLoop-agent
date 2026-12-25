@@ -27,6 +27,7 @@ _INPUT_CODES = {
     "TUTOR_DRAFT_LEVEL_TOO_LOW",
     "TUTOR_DRAFT_EMPTY_BODY",
     "TUTOR_ENTRY_BAD_PARAMS",
+    "TUTOR_PLAN_REPARSE_REQUIRED",
     "BAD_PARAMS",
 }
 
@@ -202,6 +203,10 @@ def get_steps(assignment_id):
             "covered": len(steps) - len(missing),
             "total": len(steps),
             "missing": missing,
+        },
+        "requirement_coverage": (result.data or {}).get("requirement_coverage") or {
+            "complete": False, "stale": True, "covered": 0, "total": 0,
+            "missing": [], "items": [], "unexpected_steps": [], "truncated": False,
         },
     })
 

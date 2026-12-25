@@ -9,11 +9,10 @@ video_transcribe 的关键设计：
 """
 
 import shutil
-import tempfile
 import time
 from pathlib import Path
 
-from core.host import Tool, ToolResult, ToolSpec, file_path, resolve_tool
+from core.host import Tool, ToolResult, ToolSpec, create_workdir, file_path, resolve_tool
 
 from .service import audio, chunker, quality, whisper
 from .service.errors import TranscribeError
@@ -151,7 +150,16 @@ class VideoTranscribeTool(Tool):
         if _cancelled():
             return ToolResult.failure("VIDEO_TRANSCRIBE_FAILED", "任务已取消")
         started = time.monotonic()
-        tmpdir = tempfile.mkdtemp(prefix="video_tx_")
+        # 转写窗口 WAV 也放平台受控工作目录：不依赖系统 TEMP / mkdtemp，避免受限沙箱拒写。
+        try:
+            tmpdir = create_workdir("video", prefix="transcribe-")
+        except OSError as exc:
+            detail = (
+                f"视频转写工作目录不可写：{exc}；"
+                "请检查平台数据目录权限，或把 MKAP_VIDEO_WORK_DIR 指向可写目录"
+            )
+            _mark_failed(source_id, "VIDEO_TRANSCRIBE_FAILED", detail)
+            return ToolResult.failure("VIDEO_TRANSCRIBE_FAILED", detail)
         wav_path = str(Path(tmpdir) / "window.wav")
         handle = None
         raw = []

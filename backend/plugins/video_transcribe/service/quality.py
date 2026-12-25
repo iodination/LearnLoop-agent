@@ -61,8 +61,14 @@ def merge_stats(base: dict, batch: dict) -> dict:
     merged = empty_stats()
     base = base or {}
     batch = batch or {}
+    # 统计计数之外，来源记录还可能在 stats 中保存重试元数据（尝试号、失败历史等）；
+    # 转写批次合并时只累加已知计数，其余键原样透传，避免重试信息被第一批转写抹掉。
+    for key, value in base.items():
+        if key not in merged:
+            merged[key] = value
     for key in merged:
-        merged[key] = int(base.get(key) or 0) + int(batch.get(key) or 0)
+        if key in empty_stats():
+            merged[key] = int(base.get(key) or 0) + int(batch.get(key) or 0)
     return merged
 
 

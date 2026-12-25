@@ -23,6 +23,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
 
+from sqlalchemy import func
+
 from agent.budget import Budget
 from agent.context import TaskContext
 from agent.deciders import (
@@ -40,6 +42,29 @@ from infra.bus import bus
 from infra.models import AgentTurn, Task, db
 
 log = logging.getLogger(__name__)
+
+
+def _next_turn_seq(task_id: str) -> int:
+    """下一个持久化回合序号：始终取该任务历史最大 seq + 1。
+
+    续跑会创建新的 TaskContext（observations 从 0 开始），但 agent_turn 是只追加的
+    全任务轨迹，序号必须在多次尝试之间连续，不能再用本轮 len(observations)+1。
+    """
+    current = (
+        db.session.query(func.max(AgentTurn.seq))
+        .filter(AgentTurn.task_id == task_id)
+        .scalar()
+    )
+    return int(current or 0) + 1
+
+
+def _turn_count(task_id: str) -> int:
+    return int(
+        db.session.query(func.count(AgentTurn.id))
+        .filter(AgentTurn.task_id == task_id)
+        .scalar()
+        or 0
+    )
 
 
 def _decider_for(task_type, params: dict, registry):
@@ -119,8 +144,13 @@ def _save_turn(task_id: str, seq: int, decision, result: ToolResult, duration_ms
         duration_ms=duration_ms,
         outcome=constants.OUTCOME_OK if result.ok else constants.OUTCOME_FAILED,
     )
-    db.session.add(turn)
-    db.session.commit()
+    try:
+        db.session.add(turn)
+        db.session.commit()
+    except Exception:
+        # 失败回合未落库时立即清理失效事务，让上层（runner）能够可靠地回退任务状态。
+        db.session.rollback()
+        raise
 
 
 def _finish(task_id: str, final_state: str, *, error_code: str | None = None,
@@ -134,6 +164,13 @@ def _finish(task_id: str, final_state: str, *, error_code: str | None = None,
     if result is not None:
         task = db.session.get(Task, task_id)
         if task is not None:
+            if "steps" in result:
+                # 跨尝试的累计回合数（不是本轮上下文长度），续跑后看板/详情保持一致。
+                try:
+                    result["steps"] = _turn_count(task_id)
+                except Exception:  # noqa: BLE001
+                    log.exception("统计任务累计回合失败 task=%s", task_id)
+                    db.session.rollback()
             task.result = json.dumps(result, ensure_ascii=False)
             if "steps" in result:
                 task.step_count = int(result.get("steps") or 0)
@@ -141,8 +178,10 @@ def _finish(task_id: str, final_state: str, *, error_code: str | None = None,
                 task.token_used = int(result.get("tokens") or 0)
             db.session.commit()
 
+    # 续跑成功时清空上一轮的业务错误码；否则会出现 SUCCEEDED 任务仍挂着旧 DECIDE_ERROR。
+    finish_error = "" if final_state == constants.TASK_SUCCEEDED and error_code is None else error_code
     ok, msg = state_mod.transition(
-        task_id, final_state, expect=constants.TASK_RUNNING, error_code=error_code
+        task_id, final_state, expect=constants.TASK_RUNNING, error_code=finish_error
     )
     if not ok:
         log.warning("收尾迁移失败 task=%s -> %s: %s", task_id, final_state, msg)
@@ -256,7 +295,7 @@ def run_task(
         # 5) 工具执行
         tool = registry.get(decision.tool)
         if tool is None:
-            seq = len(ctx.observations) + 1
+            seq = _next_turn_seq(task_id)
             err = ToolResult(
                 ok=False,
                 error_code="NO_SUCH_TOOL",
@@ -270,7 +309,7 @@ def run_task(
             })
             continue
 
-        seq = len(ctx.observations) + 1
+        seq = _next_turn_seq(task_id)
         bus.publish(task_id, "tool_start", {
             "seq": seq,
             "tool": tool.spec.name,

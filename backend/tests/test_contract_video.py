@@ -574,3 +574,176 @@ def test_video_settings_check_and_on_change(app):
         {}, {"video.device": "cpu", "video.compute": "float16"}
     )
     assert problems and problems[0]["key"] == "video.compute"
+
+
+# ---------------------------------------------------------------------------
+# 9. DEF-04 回归：失败任务续跑要真正重新抓取，而不是重放旧错误
+# ---------------------------------------------------------------------------
+def test_failed_fetch_resume_really_retries_and_succeeds(
+    app, client, execute, fetch_stub, transcribe_stub, stub_encoder, monkeypatch
+):
+    fetcher = fetch_stub.fetch_mod
+    real_download = fetcher.download_url
+    attempts = {"count": 0}
+
+    def flaky_download(url):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise fetcher.FetchError("VIDEO_FETCH_FAILED", "模拟首次抓取失败（网络抖动）")
+        return real_download(url)
+
+    monkeypatch.setattr(fetcher, "download_url", flaky_download)
+    resp = client.post(
+        "/api/plugins/video.entry/sources",
+        json={"url": "https://example.com/v/retry"},
+    )
+    assert resp.status_code == 202
+    created = resp.get_json()["data"]
+    source_id, task_id = created["source_id"], created["task_id"]
+
+    first = execute(task_id)
+    assert first["state"] == "FAILED"
+    assert attempts["count"] == 1
+    failed = client.get(f"/api/plugins/video.entry/sources/{source_id}").get_json()["data"]
+    assert failed["state"] == "failed"
+    assert failed["error_code"] == "VIDEO_FETCH_FAILED"
+    assert "模拟首次抓取失败" in " ".join(failed["warnings"])
+
+    resumed = client.post(f"/api/tasks/{task_id}/resume")
+    assert resumed.status_code == 200, resumed.get_json()
+    assert resumed.get_json()["data"]["state"] == "QUEUED"
+
+    second = execute(task_id)
+    assert second["state"] == "SUCCEEDED", second
+    # 必须发生第二次真实下载调用；仅重新入队/立刻重放旧错误都会让此断言失败。
+    assert attempts["count"] == 2
+    ok = client.get(f"/api/plugins/video.entry/sources/{source_id}").get_json()["data"]
+    assert ok["state"] == "succeeded"
+    assert ok["error_code"] == "" and ok["warnings"] == []
+    assert ok["task"]["state"] == "SUCCEEDED"
+    assert not ok["task"]["error_code"]
+    assert ok["indexed_count"] == 1 and ok["chunks_count"] == 1
+    stats = ok["stats"]
+    assert stats["attempt"] == 2 and stats["retry_count"] == 1
+    assert stats["last_retry_phase"] == "fetch"
+    history = stats["failure_history"]
+    assert len(history) == 1
+    assert history[0]["attempt"] == 1
+    assert history[0]["error_code"] == "VIDEO_FETCH_FAILED"
+    assert "模拟首次抓取失败" in history[0]["detail"]
+
+
+def test_failed_fetch_resume_second_failure_keeps_turns_and_failed_dashboard(
+    app, client, execute, fetch_stub, transcribe_stub, stub_encoder, monkeypatch
+):
+    fetcher = fetch_stub.fetch_mod
+    attempts = {"count": 0}
+
+    def always_fail(url):
+        attempts["count"] += 1
+        raise fetcher.FetchError(
+            "VIDEO_FETCH_FAILED", f"模拟第 {attempts['count']} 次抓取失败"
+        )
+
+    monkeypatch.setattr(fetcher, "download_url", always_fail)
+    resp = client.post(
+        "/api/plugins/video.entry/sources",
+        json={"url": "https://example.com/v/retry-twice"},
+    )
+    assert resp.status_code == 202
+    created = resp.get_json()["data"]
+    source_id, task_id = created["source_id"], created["task_id"]
+
+    assert execute(task_id)["state"] == "FAILED"
+    first_turns = client.get(f"/api/tasks/{task_id}/turns").get_json()["data"]
+    assert [(t["seq"], t["tool"], t["outcome"]) for t in first_turns["items"]] == [
+        (1, "video_fetch", "failed")
+    ]
+
+    resumed = client.post(f"/api/tasks/{task_id}/resume")
+    assert resumed.status_code == 200, resumed.get_json()
+    second = execute(task_id)
+    assert second["state"] == "FAILED", second
+    assert attempts["count"] == 2
+
+    # 第二次失败回合必须落在 seq=2；旧轨迹保留且任务不能停在 RUNNING。
+    turns = client.get(f"/api/tasks/{task_id}/turns").get_json()["data"]
+    assert [(t["seq"], t["tool"], t["outcome"]) for t in turns["items"]] == [
+        (1, "video_fetch", "failed"),
+        (2, "video_fetch", "failed"),
+    ]
+    assert turns["consistent"] is True
+    task = client.get(f"/api/tasks/{task_id}").get_json()["data"]
+    assert task["state"] == "FAILED"
+    assert task["error_code"] == "DECIDE_ERROR"
+    assert task["finished_at"]
+    assert task["step_count"] == 2
+    assert "模拟第 2 次抓取失败" in (task.get("result") or {}).get("summary", "")
+    source = client.get(f"/api/plugins/video.entry/sources/{source_id}").get_json()["data"]
+    assert source["state"] == "failed"
+    assert source["error_code"] == "VIDEO_FETCH_FAILED"
+    assert source["stats"]["attempt"] == 2
+    assert source["stats"]["retry_count"] == 1
+    assert "模拟第 2 次抓取失败" in " ".join(source["warnings"])
+    assert "模拟第 1 次抓取失败" in source["stats"]["failure_history"][0]["detail"]
+
+    stats = client.get("/api/plugins/insight/stats").get_json()["data"]
+    assert stats["tasks"]["by_state"] == {"FAILED": 1}
+    assert stats["tasks"]["success_rate"] == 0.0
+    assert stats["failures"] == [{"code": "DECIDE_ERROR", "count": 1}]
+    tools = {item["name"]: item for item in stats["tools"]}
+    assert tools["video_fetch"]["calls"] == 2
+    assert tools["video_fetch"]["failed"] == 2
+
+
+def test_real_download_url_uses_platform_workdir_without_mkdtemp(app, tmp_path, monkeypatch):
+    """ENV-02：真实 download_url 路径把 yt-dlp 输出放进受控目录，不碰系统 TEMP。"""
+    import tempfile
+    import types
+
+    fetcher = _plugin_module("video_fetch", "service.fetcher")
+    monkeypatch.delenv("MKAP_VIDEO_WORK_DIR", raising=False)
+    monkeypatch.delenv("MKAP_WORK_DIR", raising=False)
+
+    def forbidden_mkdtemp(*_args, **_kwargs):
+        raise AssertionError("video_fetch 不得再依赖 tempfile.mkdtemp")
+
+    monkeypatch.setattr(tempfile, "mkdtemp", forbidden_mkdtemp)
+    seen = {}
+
+    class FakeYDL:
+        def __init__(self, options):
+            self.options = options
+            self.home = Path(options["paths"]["home"])
+            seen["home"] = self.home
+            seen["outtmpl"] = options["outtmpl"]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def extract_info(self, url, download=True):
+            assert download is True and url == "https://example.com/v/workdir"
+            target = self.home / "audio.mp4"
+            target.write_bytes(b"fake-audio-in-controlled-workdir")
+            return {
+                "title": "受控目录测试视频",
+                "duration": 12.0,
+                "requested_downloads": [{"filepath": str(target)}],
+            }
+
+        def prepare_filename(self, _info):
+            return str(self.home / "audio.mp4")
+
+    monkeypatch.setitem(sys.modules, "yt_dlp", types.SimpleNamespace(YoutubeDL=FakeYDL))
+    downloaded = fetcher.download_url("https://example.com/v/workdir")
+    expected_root = (tmp_path / "data" / "work" / "video").resolve()
+    assert seen["home"].resolve().parent == expected_root
+    assert seen["home"].name.startswith("fetch-")
+    assert downloaded["tmpdir"] == str(seen["home"].resolve())
+    assert Path(downloaded["path"]).read_bytes() == b"fake-audio-in-controlled-workdir"
+    assert downloaded["title"] == "受控目录测试视频"
+    import shutil
+    shutil.rmtree(downloaded["tmpdir"], ignore_errors=True)
